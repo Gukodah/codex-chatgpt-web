@@ -13,8 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - os: macos-15
+            labels: [macos-15]
+          - os: ubuntu-latest
+            labels: [self-hosted, Linux, X64, codex-chatgpt-web-linux]
+          - os: windows-latest
+            labels: [self-hosted, Windows, X64, codex-chatgpt-web-windows]
+    runs-on: ${{ matrix.labels }}
     steps:
       - uses: actions/checkout@v6
       - name: Validate launcher installer with Windows PowerShell 5.1
@@ -71,7 +77,7 @@ jobs:
       - run: bun run app:smoke
 
   actionlint:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, codex-chatgpt-web-linux]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
