@@ -1,0 +1,15 @@
+{
+  "package": [
+    "src/",
+    "launcher/",
+    "scripts/",
+    "skills/",
+    "assets/",
+    "LICENSES/",
+    "LICENSE",
+    "package.json",
+    "bun.lock",
+    "bun.lockb",
+    "tsconfig.json"
+  ]
+}

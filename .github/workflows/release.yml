@@ -1,32 +1,52 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  plan:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: [self-hosted, Linux, X64, codex-chatgpt-web-isolated-linux]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      package: ${{ steps.plan.outputs.package }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: plan
+        run: node .github/scripts/release-plan.cjs
   build:
+    needs: plan
+    if: needs.plan.outputs.package == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-15
-            labels: [macos-15]
+            labels: [self-hosted, macOS, ARM64, codex-chatgpt-web-isolated-macos-arm64]
             runtime_asset: codex-chatgpt-web-darwin-arm64.tar.gz
           - runner: macos-15-intel
-            labels: [macos-15-intel]
+            labels: [self-hosted, macOS, X64, codex-chatgpt-web-isolated-macos-x64]
             runtime_asset: codex-chatgpt-web-darwin-amd64.tar.gz
           - runner: ubuntu-latest
-            labels: [self-hosted, Linux, X64, codex-chatgpt-web-linux]
+            labels: [self-hosted, Linux, X64, codex-chatgpt-web-isolated-linux]
             runtime_asset: codex-chatgpt-web-linux-amd64.tar.gz
           - runner: ubuntu-24.04-arm
-            labels: [ubuntu-24.04-arm]
+            labels: [self-hosted, Linux, ARM64, codex-chatgpt-web-isolated-linux-arm64]
             runtime_asset: codex-chatgpt-web-linux-arm64.tar.gz
           - runner: windows-latest
-            labels: [self-hosted, Windows, X64, codex-chatgpt-web-windows]
+            labels: [self-hosted, Windows, X64, codex-chatgpt-web-isolated-windows]
             runtime_asset: codex-chatgpt-web-windows-amd64.zip
     runs-on: ${{ matrix.labels }}
     steps:
@@ -94,7 +114,9 @@ jobs:
 
   publish:
     needs: build
-    runs-on: [self-hosted, Linux, X64, codex-chatgpt-web-linux]
+    permissions:
+      contents: write
+    runs-on: [self-hosted, Linux, X64, codex-chatgpt-web-isolated-linux]
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
@@ -163,32 +185,7 @@ jobs:
         run: |
           mapfile -d '' release_files < <(find release-assets -type f -print0)
           test "${#release_files[@]}" -gt 0
-          release_flags=(--latest)
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            release_flags=(--prerelease --latest=false)
-          fi
-          if existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isPrerelease 2>/dev/null)"; then
-            # A maintainer can stage a final-version tag as a public preview before building it.
-            # Rebuilding its assets must not silently promote that release to old launchers.
-            if jq -e '.isPrerelease == true' <<< "$existing_release" >/dev/null; then
-              release_flags=(--prerelease --latest=false)
-            else
-              release_flags=(--prerelease=false --latest)
-            fi
-            gh release upload "$GITHUB_REF_NAME" "${release_files[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-            gh release edit "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" \
-              --draft=false \
-              "${release_flags[@]}"
-          else
-            gh release create "$GITHUB_REF_NAME" "${release_files[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$GITHUB_REF_NAME" \
-              "${release_flags[@]}" \
-              --generate-notes
-          fi
+          gh release upload "$GITHUB_REF_NAME" "${release_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
           published_manifest="$(mktemp)"
           gh release view "$GITHUB_REF_NAME" \
