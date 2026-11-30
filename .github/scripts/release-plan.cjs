@@ -13,9 +13,12 @@ let parent;
 try { parent = git('rev-parse',commit+'^1').trim(); } catch {}
 const changes = (parent ? git('diff','--no-renames','--name-only','-z',parent,commit,'--') : git('diff-tree','--root','--no-commit-id','--no-renames','--name-only','-r','-z',commit)).split('\0').filter(Boolean);
 const paths = JSON.parse(fs.readFileSync('.github/release-paths.json','utf8'));
+const requiredService = process.argv[2];
+if (requiredService && !Object.hasOwn(paths, requiredService)) fail('Unknown required release service');
 for (const [service,rules] of Object.entries(paths)) {
   if (!/^[a-z][a-z0-9_]*$/.test(service) || !Array.isArray(rules)) fail('Invalid service mapping');
   const affected = changes.some(path => rules.some(rule => rule.endsWith('/') ? path.startsWith(rule) : path === rule));
+  if (service === requiredService && !affected) fail('Tagged commit does not affect required service: '+service);
   fs.appendFileSync(process.env.GITHUB_OUTPUT,service+'='+affected+'\n');
   console.log(service+': '+affected);
 }
