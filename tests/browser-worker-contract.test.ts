@@ -1,9 +1,9 @@
 import { assertChatGptWebInputWithinLimits, assertChatGptWebMultipartInputWithinLimits, resolveChatGptWebMultipartStagingMode } from "../src/adapters/chatgpt-web/transport-budget";
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
 import { ChatGptWebAdapterError } from "../src/adapters/chatgpt-web/adapter-error";
@@ -2424,32 +2424,41 @@ test("each new tool prompt verifies its connector after the previous Send cleare
   expect(prompts).toEqual(["first task", "follow-up task"]);
 });
 
-test.each(["visible", "missing", "page closed"])("image attachment readiness checks the exact file tile (%s)", async outcome => {
+test.each(["visible", "missing", "page closed", "cancelled"])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
   const imageUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const fileName = "codex-input-image-1.png";
+  const abort = new AbortController();
   const calls: Array<[string, string?]> = [];
+  let selectedPaths: string[] = [];
   const send = {
     isEnabled: async () => {
       calls.push(["sendEnabled"]);
       return true;
     },
   };
-  const composerForm = {
-    getByRole: (role: string, options: { name: string; exact: boolean }) => {
-      expect(role).toBe("group");
-      expect(options).toEqual({ name: "codex-input-image-1.png", exact: true });
-      return {
-        or() { return this; },
-        filter() { return this; },
-        waitFor: async (state: { state: string; timeout: number }) => {
-          expect(state).toMatchObject({ state: "visible", timeout: 60_000 });
-          calls.push(["fileTile", options.name]);
-          if (outcome === "missing") throw Object.assign(new Error("private file locator"), { name: "TimeoutError" });
-          if (outcome === "page closed") throw new Error("Target page has been closed");
-        },
-      };
+  const preview = {
+    and() { return this; },
+    or() { return this; },
+    filter() { return this; },
+    waitFor: async (state: { state: string; timeout: number }) => {
+      expect(state).toMatchObject({ state: "visible", timeout: 60_000 });
+      calls.push(["fileTile", fileName]);
+      if (!selectedPaths.length || outcome === "missing") {
+        throw Object.assign(new Error("private file locator"), { name: "TimeoutError" });
+      }
+      if (outcome === "page closed") throw new Error("Target page has been closed");
     },
+  };
+  const composerForm = {
+    getByRole: (role: string, options: { name: RegExp }) => {
+      expect(["button", "group"]).toContain(role);
+      expect(options.name.test(fileName)).toBe(true);
+      expect(options.name.test("codex-input-image-10.png")).toBe(false);
+      return preview;
+    },
+    getByAltText: () => preview,
     locator: (selector: string) => {
-      if (selector.startsWith(".composer-attachment-surface") || selector.startsWith("[data-composer-attachments]")) return {};
+      if (/^(?:\.composer-attachment-surface|\[data-composer-attachments\]|:not\()/.test(selector)) return preview;
       if (selector === 'input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])') return input;
       expect(selector).toBe(CHATGPT_SEND_BUTTON_SELECTOR);
       return send;
@@ -2467,9 +2476,18 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
       expect(state).toEqual({ state: "attached", timeout: 20_000 });
       calls.push(["inputReady"]);
     },
-    setInputFiles: async (files: Array<{ name: string }>) => {
-      calls.push(["setFiles", files.map(file => file.name).join(",")]);
-      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: files[0]!.name }) } } });
+    setInputFiles: async (paths: string[]) => {
+      // Simulate a composer that only starts uploading from native file selection.
+      if (!paths.every(path => typeof path === "string" && isAbsolute(path))) return;
+      selectedPaths = paths;
+      expect(paths.map(path => basename(path))).toEqual([fileName]);
+      expect(readFileSync(paths[0]!)).toEqual(Buffer.from(imageUrl.split(",")[1]!, "base64"));
+      calls.push(["setFiles", fileName]);
+      if (outcome === "cancelled") {
+        abort.abort();
+        throw abort.signal.reason;
+      }
+      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: fileName }) } } });
       uploadEvent({ method: "Network.responseReceived", params: { requestId: "upload", response: { status: 200 } } });
     },
   };
@@ -2489,11 +2507,13 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
     },
   };
   const attachFiles = (ChatGptBrowserWorker.prototype as unknown as {
-    attachFiles(page: unknown, prompt: unknown): Promise<void>;
+    attachFiles(page: unknown, prompt: unknown, signal: AbortSignal): Promise<void>;
   }).attachFiles;
 
   const attach = attachFiles.call({ activeComposer: async () => composer }, page, {
     images: [{ ref: "codex-input-image-1", imageUrl }],
+  }, abort.signal).finally(() => {
+    for (const path of selectedPaths) expect(existsSync(dirname(path))).toBe(false);
   });
   if (outcome === "missing") {
     const error = await attach.catch((failure: Error) => failure);
@@ -2509,6 +2529,11 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
   }
   if (outcome === "page closed") {
     await expect(attach).rejects.toThrow("Target page has been closed");
+    return;
+  }
+  if (outcome === "cancelled") {
+    await expect(attach).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls.some(([action]) => action === "sendEnabled")).toBe(false);
     return;
   }
   await attach;

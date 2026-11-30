@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { observeChatGptAttachmentUploads } from "./attachment-upload";
 import { chatGptResponseStructureLogEntries, chatGptResponseStructures } from "./browser-response-structure";
@@ -3885,14 +3887,26 @@ export class ChatGptBrowserWorker {
   private async attachFiles(page: Page, prompt: CompiledChatGptWebPrompt, abortSignal?: AbortSignal): Promise<void> {
     const files = chatGptPromptFilePayloads(prompt);
     if (files.length === 0) return;
+    if (files.some(file => !/^[\p{L}\p{N}_-]+\.[a-z]+$/u.test(file.name))) {
+      throw new Error("Invalid ChatGPT attachment filename");
+    }
     const composer = await this.activeComposer(page);
     const composerForm = composer.locator("xpath=ancestor::form[1]");
     const input = composerForm.locator('input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])');
     await input.waitFor({ state: "attached", timeout: 20_000 });
-    const uploads = await observeChatGptAttachmentUploads(page, files.map(file => file.name));
+    abortSignal?.throwIfAborted();
+    const directory = await mkdtemp(resolve(tmpdir(), "codex-chatgpt-web-attachments-"));
+    const paths = files.map(file => join(directory, file.name));
     const previewWait = new AbortController();
+    let uploads: Awaited<ReturnType<typeof observeChatGptAttachmentUploads>> | undefined;
     try {
-      await withBrowserTurnAbort(input.setInputFiles(files), abortSignal);
+      for (const [index, file] of files.entries()) {
+        await writeFile(paths[index]!, file.buffer, { flag: "wx", mode: 0o600, signal: abortSignal });
+      }
+      uploads = await observeChatGptAttachmentUploads(page, files.map(file => file.name));
+      // Chromium selects local paths through its native file input. Passing buffers
+      // here would use Playwright's synthetic events instead of the native selection.
+      await input.setInputFiles(paths, { signal: abortSignal, timeout: 20_000 });
       let visiblePreviews = 0;
       try {
         const previews = files.map(async file => {
@@ -3926,7 +3940,10 @@ export class ChatGptBrowserWorker {
       throw new Error("ChatGPT accepted the prompt attachments but did not make the message ready to send");
     } finally {
       previewWait.abort();
-      await uploads.dispose();
+      await uploads?.dispose();
+      await rm(directory, { recursive: true, force: true, maxRetries: 2 }).catch(() => {
+        console.warn("[chatgpt-web] Could not remove temporary attachment files");
+      });
     }
   }
 
