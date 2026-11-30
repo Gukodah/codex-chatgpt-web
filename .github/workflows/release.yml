@@ -51,6 +51,9 @@ jobs:
     runs-on: ${{ matrix.labels }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
@@ -66,6 +69,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y meson ninja-build pkg-config libglib2.0-dev libgdk-pixbuf-2.0-dev binutils
+          sudo apt-get install -y libgtk-3-0t64 libnss3 libnspr4 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 libx11-xcb1 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxss1 libnotify4 libfuse2t64 xvfb xauth
           ./scripts/prepare-linux-libnotify.sh
       - name: Prepare owned AppImage toolset
         if: runner.os == 'Linux'
@@ -119,6 +123,9 @@ jobs:
     runs-on: [self-hosted, Linux, X64, codex-chatgpt-web-isolated-linux]
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
