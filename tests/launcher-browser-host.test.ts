@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createServer } from "node:http";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import {
   LauncherRetainedConversationUnavailableError,
   LauncherBrowserTurnCancelledError,
   LauncherBrowserTurnOwnerLostError,
+  connectLauncherBrowserHost,
   endLauncherManualTurn,
   inspectLauncherBrowserHost,
   inspectLauncherBrowserHostLiveness,
@@ -22,7 +23,7 @@ import {
   waitForLauncherManualSent,
   waitForLauncherManualTerminal,
 } from "../src/launcher-browser-host";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { ChatGptBrowserWorker } from "../src/adapters/chatgpt-web/browser-worker";
 
 const roots: string[] = [];
@@ -166,6 +167,22 @@ test("launcher descriptor is owner-only, loopback-only, and process-bound", () =
   if (process.platform !== "win32") {
     chmodSync(path, 0o644);
     expect(() => readLauncherBrowserHostDescriptor(path)).toThrow("unsafe permissions");
+  }
+});
+
+test("launcher CDP connections preserve local file paths for native attachment selection", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({
+    webSocketDebuggerUrl: "ws://127.0.0.1:39110/devtools/browser/fixture",
+  }) });
+  const connect = spyOn(chromium, "connectOverCDP").mockRejectedValue(new Error("CDP fixture disconnected"));
+  try {
+    const endpoint = `http://127.0.0.1:${server.port}`;
+    const path = descriptorFile(undefined, "production", endpoint);
+    await expect(connectLauncherBrowserHost(path)).rejects.toThrow("CDP fixture disconnected");
+    expect(connect).toHaveBeenCalledWith(endpoint, { timeout: 20_000, noDefaults: true, isLocal: true });
+  } finally {
+    connect.mockRestore();
+    server.stop(true);
   }
 });
 

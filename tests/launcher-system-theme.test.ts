@@ -12,7 +12,7 @@ import {
 
 // A disposable, unauthenticated browser proves that attaching a second worker
 // does not turn either the owned page or another existing page back to light.
-test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("launcher CDP attachments preserve native dark appearance across pages", async () => {
+test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("launcher CDP connections preserve native appearance and file selection", async () => {
   const root = mkdtempSync(join(tmpdir(), "bridge-theme-test-"));
   // Start outside Playwright so neither media nor focus is already emulated.
   const child = Bun.spawn([
@@ -69,6 +69,17 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("launcher CDP attachments pre
       if (i === 1) {
         await connection.page.locator("input").fill("kept");
         expect(await connection.page.locator("input").inputValue()).toBe("kept");
+
+        const first = join(root, "first.png");
+        const second = join(root, "second.png");
+        writeFileSync(first, "first");
+        writeFileSync(second, "second");
+        await connection.page.setContent('<input type="file" multiple onchange="this.dataset.trusted = String(event.isTrusted)">');
+        const input = connection.page.locator('input[type="file"]');
+        await input.setInputFiles([first, second]);
+        expect(await input.getAttribute("data-trusted")).toBe("true");
+        expect(await input.evaluate(node => Array.from((node as HTMLInputElement).files!, file => file.name)))
+          .toEqual(["first.png", "second.png"]);
       }
       await connection.browser.close();
       connections.pop();
