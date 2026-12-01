@@ -1,9 +1,9 @@
 import { assertChatGptWebInputWithinLimits, assertChatGptWebMultipartInputWithinLimits, resolveChatGptWebMultipartStagingMode } from "../src/adapters/chatgpt-web/transport-budget";
-import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
 import { ChatGptWebAdapterError } from "../src/adapters/chatgpt-web/adapter-error";
@@ -2424,32 +2424,46 @@ test("each new tool prompt verifies its connector after the previous Send cleare
   expect(prompts).toEqual(["first task", "follow-up task"]);
 });
 
-test.each(["visible", "missing", "page closed"])("image attachment readiness checks the exact file tile (%s)", async outcome => {
+test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled", "observer pending"])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
   const imageUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const fileName = "codex-input-image-1.png";
+  const abort = new AbortController();
+  const confirmationDeadline = new AbortController();
   const calls: Array<[string, string?]> = [];
+  let selectedPaths: string[] = [];
+  let attachedSignal: AbortSignal | undefined;
   const send = {
     isEnabled: async () => {
       calls.push(["sendEnabled"]);
       return true;
     },
   };
-  const composerForm = {
-    getByRole: (role: string, options: { name: string; exact: boolean }) => {
-      expect(role).toBe("group");
-      expect(options).toEqual({ name: "codex-input-image-1.png", exact: true });
-      return {
-        or() { return this; },
-        filter() { return this; },
-        waitFor: async (state: { state: string; timeout: number }) => {
-          expect(state).toMatchObject({ state: "visible", timeout: 60_000 });
-          calls.push(["fileTile", options.name]);
-          if (outcome === "missing") throw Object.assign(new Error("private file locator"), { name: "TimeoutError" });
-          if (outcome === "page closed") throw new Error("Target page has been closed");
-        },
-      };
+  const preview = {
+    and() { return this; },
+    or() { return this; },
+    filter() { return this; },
+    waitFor: async (state: { state: string; timeout: number }) => {
+      expect(state).toMatchObject({ state: "visible", timeout: 60_000 });
+      calls.push(["fileTile", fileName]);
+      if (!selectedPaths.length || outcome === "missing") {
+        throw Object.assign(new Error("private file locator"), { name: "TimeoutError" });
+      }
+      if (outcome === "page closed") throw new Error("Target page has been closed");
+      if (outcome === "unconfirmed upload") {
+        queueMicrotask(() => confirmationDeadline.abort(new DOMException("Upload timed out", "TimeoutError")));
+      }
     },
+  };
+  const composerForm = {
+    getByRole: (role: string, options: { name: RegExp }) => {
+      expect(["button", "group"]).toContain(role);
+      expect(options.name.test(fileName)).toBe(true);
+      expect(options.name.test("codex-input-image-10.png")).toBe(false);
+      return preview;
+    },
+    getByAltText: () => preview,
     locator: (selector: string) => {
-      if (selector.startsWith(".composer-attachment-surface") || selector.startsWith("[data-composer-attachments]")) return {};
+      if (/^(?:\.composer-attachment-surface|\[data-composer-attachments\]|:not\()/.test(selector)) return preview;
       if (selector === 'input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])') return input;
       expect(selector).toBe(CHATGPT_SEND_BUTTON_SELECTOR);
       return send;
@@ -2463,13 +2477,25 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
   };
   let uploadEvent: (event: { method: string; params: unknown }) => void = () => {};
   const input = {
-    waitFor: async (state: { state: string; timeout: number }) => {
-      expect(state).toEqual({ state: "attached", timeout: 20_000 });
+    waitFor: async (state: { state: string; timeout: number; signal?: AbortSignal }) => {
+      expect(state).toMatchObject({ state: "attached", timeout: 20_000 });
+      attachedSignal = state.signal;
       calls.push(["inputReady"]);
     },
-    setInputFiles: async (files: Array<{ name: string }>) => {
-      calls.push(["setFiles", files.map(file => file.name).join(",")]);
-      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: files[0]!.name }) } } });
+    setInputFiles: async (paths: string[], options: { signal?: AbortSignal }) => {
+      // Simulate a composer that only starts uploading from native file selection.
+      if (!paths.every(path => typeof path === "string" && isAbsolute(path))) return;
+      selectedPaths = paths;
+      expect(paths.map(path => basename(path))).toEqual([fileName]);
+      expect(readFileSync(paths[0]!)).toEqual(Buffer.from(imageUrl.split(",")[1]!, "base64"));
+      calls.push(["setFiles", fileName]);
+      if (outcome === "cancelled") {
+        expect(options.signal).toBe(abort.signal);
+        abort.abort();
+        options.signal?.throwIfAborted();
+      }
+      if (outcome === "unconfirmed upload") return;
+      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: fileName }) } } });
       uploadEvent({ method: "Network.responseReceived", params: { requestId: "upload", response: { status: 200 } } });
     },
   };
@@ -2478,8 +2504,14 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
     context: () => ({ newCDPSession: async () => ({
       on: (_name: string, listener: typeof uploadEvent) => { uploadEvent = listener; },
       off: () => {}, detach: async () => {},
-      send: async (method: string) => method === "Page.getFrameTree" ? { frameTree: { frame: { id: "owned" } } }
-        : method === "Network.streamResourceContent" ? { bufferedData: Buffer.from(JSON.stringify({ event: "file.processing.completed" }) + "\n").toString("base64") } : {},
+      send: async (method: string) => {
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "owned" } } };
+        if (method === "Network.enable" && outcome === "observer pending") abort.abort();
+        if (method === "Network.streamResourceContent") {
+          return { bufferedData: Buffer.from(JSON.stringify({ event: "file.processing.completed" }) + "\n").toString("base64") };
+        }
+        return {};
+      },
     }) }),
     locator: (selector: string) => {
       if (selector === '[role="alert"]') {
@@ -2489,26 +2521,41 @@ test.each(["visible", "missing", "page closed"])("image attachment readiness che
     },
   };
   const attachFiles = (ChatGptBrowserWorker.prototype as unknown as {
-    attachFiles(page: unknown, prompt: unknown): Promise<void>;
+    attachFiles(page: unknown, prompt: unknown, signal: AbortSignal): Promise<void>;
   }).attachFiles;
 
+  const deadlineSpy = outcome === "unconfirmed upload"
+    ? spyOn(AbortSignal, "timeout").mockReturnValue(confirmationDeadline.signal)
+    : undefined;
+  const watchdog = outcome === "unconfirmed upload" ? setTimeout(() => abort.abort(), 500) : undefined;
   const attach = attachFiles.call({ activeComposer: async () => composer }, page, {
     images: [{ ref: "codex-input-image-1", imageUrl }],
+  }, abort.signal).finally(() => {
+    if (watchdog) clearTimeout(watchdog);
+    deadlineSpy?.mockRestore();
+    for (const path of selectedPaths) expect(existsSync(dirname(path))).toBe(false);
   });
-  if (outcome === "missing") {
+  if (outcome === "missing" || outcome === "unconfirmed upload") {
     const error = await attach.catch((failure: Error) => failure);
     expect(error).toBeInstanceOf(ChatGptWebAdapterError);
     if (!(error instanceof ChatGptWebAdapterError)) throw new Error("Expected an attachment verification error");
     expect(error.code).toBe("chatgpt_attachment_unconfirmed");
     expect(error.retryable).toBe(false);
-    expect(error.message).toContain("0/1 attachment previews");
-    expect(error.message).toContain("confirmed 1/1 uploads");
+    expect(error.message).toContain(outcome === "missing" ? "0/1 attachment previews" : "1/1 attachment previews");
+    expect(error.message).toContain(outcome === "missing" ? "confirmed 1/1 uploads" : "confirmed 0/1 uploads");
     expect(error.message).not.toContain("private file");
     expect(calls.some(([action]) => action === "sendEnabled")).toBe(false);
     return;
   }
   if (outcome === "page closed") {
     await expect(attach).rejects.toThrow("Target page has been closed");
+    return;
+  }
+  if (outcome === "cancelled" || outcome === "observer pending") {
+    await expect(attach).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls.some(([action]) => action === "sendEnabled")).toBe(false);
+    expect(attachedSignal).toBe(abort.signal);
+    if (outcome === "observer pending") expect(selectedPaths).toEqual([]);
     return;
   }
   await attach;

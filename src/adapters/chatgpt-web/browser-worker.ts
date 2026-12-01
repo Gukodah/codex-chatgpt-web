@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { observeChatGptAttachmentUploads } from "./attachment-upload";
 import { chatGptResponseStructureLogEntries, chatGptResponseStructures } from "./browser-response-structure";
@@ -3885,25 +3887,48 @@ export class ChatGptBrowserWorker {
   private async attachFiles(page: Page, prompt: CompiledChatGptWebPrompt, abortSignal?: AbortSignal): Promise<void> {
     const files = chatGptPromptFilePayloads(prompt);
     if (files.length === 0) return;
-    const composer = await this.activeComposer(page);
+    if (files.some(file => !/^[\p{L}\p{N}_-]+\.[a-z]+$/u.test(file.name))) {
+      throw new Error("Invalid ChatGPT attachment filename");
+    }
+    const composer = await this.activeComposer(page, undefined, abortSignal);
     const composerForm = composer.locator("xpath=ancestor::form[1]");
     const input = composerForm.locator('input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])');
-    await input.waitFor({ state: "attached", timeout: 20_000 });
+    await input.waitFor({ state: "attached", timeout: 20_000, signal: abortSignal });
+    abortSignal?.throwIfAborted();
     const uploads = await observeChatGptAttachmentUploads(page, files.map(file => file.name));
     const previewWait = new AbortController();
+    let stagingDirectory: string | undefined;
     try {
-      await withBrowserTurnAbort(input.setInputFiles(files), abortSignal);
+      abortSignal?.throwIfAborted();
+      stagingDirectory = await mkdtemp(resolve(tmpdir(), "codex-chatgpt-web-attachments-"));
+      const paths: string[] = [];
+      for (const file of files) {
+        const path = join(stagingDirectory, file.name);
+        await writeFile(path, file.buffer, { flag: "wx", mode: 0o600, signal: abortSignal });
+        paths.push(path);
+      }
+      // Chromium selects local paths through its native file input. Passing buffers
+      // here would use Playwright's synthetic events instead of the native selection.
+      abortSignal?.throwIfAborted();
+      await input.setInputFiles(paths, { signal: abortSignal, timeout: 20_000 });
+      const confirmationDeadline = AbortSignal.timeout(60_000);
+      const confirmationSignal = AbortSignal.any([
+        confirmationDeadline,
+        previewWait.signal,
+        ...(abortSignal ? [abortSignal] : []),
+      ]);
       let visiblePreviews = 0;
       try {
         const previews = files.map(async file => {
           await chatGptAttachmentPreview(composerForm, file)
-            .waitFor({ state: "visible", timeout: 60_000, signal: previewWait.signal });
+            .waitFor({ state: "visible", timeout: 60_000, signal: confirmationSignal });
           visiblePreviews++;
         });
-        await withBrowserTurnAbort(Promise.all([uploads.wait(abortSignal), ...previews]), abortSignal);
+        await Promise.all([uploads.wait(confirmationSignal), ...previews]);
       } catch (error) {
+        if (abortSignal?.aborted) throw error;
         uploads.throwIfFailed();
-        if (abortSignal?.aborted || !(error instanceof Error) || error.name !== "TimeoutError") throw error;
+        if (!confirmationDeadline.aborted && !(error instanceof Error && error.name === "TimeoutError")) throw error;
         const alerts = (await page.locator('[role="alert"]').allInnerTexts().catch(() => []))
           .map(text => text.replace(/\s+/g, " ").trim())
           .filter(Boolean);
@@ -3920,13 +3945,18 @@ export class ChatGptBrowserWorker {
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
         abortSignal?.throwIfAborted();
-        if (await send.isEnabled().catch(() => false)) return;
+        if (await withBrowserTurnAbort(send.isEnabled().catch(() => false), abortSignal)) {
+          abortSignal?.throwIfAborted();
+          return;
+        }
         await new Promise(resolveSleep => setTimeout(resolveSleep, 100));
       }
       throw new Error("ChatGPT accepted the prompt attachments but did not make the message ready to send");
     } finally {
       previewWait.abort();
-      await uploads.dispose();
+      const cleanup = stagingDirectory && rm(stagingDirectory, { recursive: true, force: true, maxRetries: 2 })
+        .catch(() => console.warn("[chatgpt-web] Could not remove temporary attachment files"));
+      await Promise.all([cleanup, uploads.dispose()]);
     }
   }
 
