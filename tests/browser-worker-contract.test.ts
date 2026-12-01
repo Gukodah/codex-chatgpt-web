@@ -2454,14 +2454,18 @@ test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled
       }
     },
   };
+  function matchingPreview(name: RegExp) {
+    expect(fileName).toMatch(name);
+    expect("codex-input-image-1(20261124-215438).png").toMatch(name);
+    expect("codex-input-image-10.png").not.toMatch(name);
+    return preview;
+  }
   const composerForm = {
     getByRole: (role: string, options: { name: RegExp }) => {
       expect(["button", "group"]).toContain(role);
-      expect(options.name.test(fileName)).toBe(true);
-      expect(options.name.test("codex-input-image-10.png")).toBe(false);
-      return preview;
+      return matchingPreview(options.name);
     },
-    getByAltText: () => preview,
+    getByAltText: matchingPreview,
     locator: (selector: string) => {
       if (/^(?:\.composer-attachment-surface|\[data-composer-attachments\]|:not\()/.test(selector)) return preview;
       if (selector === 'input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])') return input;

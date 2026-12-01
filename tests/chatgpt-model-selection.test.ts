@@ -120,6 +120,7 @@ test("coexisting Latest and 6 rows resolve 6 to explicit 6 and 6.2 to Latest wit
       getByRole: (_role: string, options: { name: RegExp }) => {
         const hits = labels.filter(label => options.name.test(label));
         return {
+          or() { return this; }, // These legacy rows have plain text and no subtitle.
           count: async () => hits.length,
           getAttribute: async () => { matched.push(...hits); return "true"; },
           waitFor: async () => { throw new Error("unexpected wait"); },
@@ -146,6 +147,7 @@ test("GPT-5.6 row accepts the observed retirement notice without weakening exact
   ] as const) {
     const menu = { menu: {
       getByRole: (_role: string, options: { name: RegExp }) => ({
+        or() { return this; }, // These cases supply accessible names without structured subtitles.
         count: async () => labels.filter(label => options.name.test(label)).length,
         getAttribute: async () => "true",
         waitFor: async () => { throw new Error("Requested family is absent"); },
