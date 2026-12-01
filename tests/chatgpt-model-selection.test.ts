@@ -147,6 +147,7 @@ test("GPT-5.6 row accepts the observed retirement notice without weakening exact
   ] as const) {
     const menu = { menu: {
       getByRole: (_role: string, options: { name: RegExp }) => ({
+        or() { return this; }, // These cases supply accessible names without structured subtitles.
         count: async () => labels.filter(label => options.name.test(label)).length,
         getAttribute: async () => "true",
         waitFor: async () => { throw new Error("Requested family is absent"); },
