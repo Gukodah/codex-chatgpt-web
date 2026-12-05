@@ -135,6 +135,12 @@ test("coexisting Latest and 6 rows resolve 6 to explicit 6 and 6.2 to Latest wit
 
 test("GPT-5.6 row accepts the observed retirement notice without weakening exact identity (#1013)", async () => {
   for (const [labels, accepted] of [
+    [["GPT-5.6"], true],
+    [["GPT-5.6 Leaving on December 23"], true],
+    [["GPT-5.6Leaving on December 23"], true],
+    [["GPT-5.6 Preview"], false],
+    [["GPT-5.60 Leaving on December 23"], false],
+    [["GPT-5.6", "GPT-5.6 Sol"], false],
     [["GPT-5.6 Sol"], true],
     [["GPT-5.6 Sol Leaving on December 23"], true],
     [["GPT-5.6 SolLeaving on December 23"], true],

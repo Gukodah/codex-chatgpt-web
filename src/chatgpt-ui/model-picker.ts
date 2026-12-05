@@ -44,12 +44,13 @@ const LATEST_ROW = /^(?:Latest|最新|최신)$/i;
 // #1013: the retirement notice can be part of the radio's accessible name.
 // Inline text nodes may concatenate without a space. Accept only the observed
 // suffix, not arbitrary trailing text; the caller still verifies model and effort.
-const GPT56_ROW = /^GPT[-\s]?5\.6\s+Sol(?:\s+Pro)?(?:\s*Leaving on December 23)?$/i;
+// The December 5 picker also shows the same family without the Sol suffix.
+const GPT56_ROW = /^GPT[-\s]?5\.6(?:\s+Sol(?:\s+Pro)?)?(?:\s*Leaving on December 23)?$/i;
 
 // #1013/#1023, Nov 25–29: ChatGPT renders the model title and its localized
 // retirement notice in separate spans. Only the first span identifies the model.
 const gpt56Title = '> [data-menu-row-content] > div:only-of-type > span:first-child:not([hidden], [aria-hidden="true"])'
-  + ':is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"))';
+  + ':is(:text-is("GPT-5.6"), :text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"))';
 const gpt56Notice = gpt56Title + " + span:last-child";
 const noExplicitName = ":not([aria-label], [aria-labelledby])";
 const gpt56NoticeRow = `[role="menuitemradio"]${noExplicitName}:has(${gpt56Notice})`;
