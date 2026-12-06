@@ -3895,7 +3895,7 @@ export class ChatGptBrowserWorker {
     const input = composerForm.locator('input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])');
     await input.waitFor({ state: "attached", timeout: 20_000, signal: abortSignal });
     abortSignal?.throwIfAborted();
-    const uploads = await observeChatGptAttachmentUploads(page, files.map(file => file.name));
+    const uploads = await observeChatGptAttachmentUploads(page, files);
     const previewWait = new AbortController();
     let stagingDirectory: string | undefined;
     try {
