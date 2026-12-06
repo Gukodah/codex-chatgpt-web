@@ -290,9 +290,15 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("retirement subtitles do not 
     const page = await browser.newPage();
     const worker = Object.create(ChatGptBrowserWorker.prototype);
     const caps = { localToolsEnabled: false, solAvailable: true, proAvailable: false, extraHighAvailable: false };
-    for (const subtitle of ["Leaving on December 23", "将于 12月23日 下线", "Será descontinuado em 23 de dezembro", "Ngừng cung cấp vào 23 tháng 12"]) {
+    for (const [title, subtitle] of [
+      ["GPT-5.6 Sol", "Leaving on December 23"],
+      ["GPT-5.6 Sol", "将于 12月23日 下线"],
+      ["GPT-5.6", "Leaving on December 23"],
+      ["GPT-5.6", "Será descontinuado em 23 de dezembro"],
+      ["GPT-5.6 Sol", "Ngừng cung cấp vào 23 tháng 12"],
+    ]) {
       await page.setContent(nov23Picker().replace("<span>GPT-5.6 Sol</span>",
-        `<div><span>GPT-5.6 Sol</span><span>${subtitle}</span></div>`));
+        `<div><span>${title}</span><span>${subtitle}</span></div>`));
       const selected = await worker.selectModelAndEffort(page, CHATGPT_WEB_MODEL_ID, "high", caps, undefined, false, "5.6");
       expect(selected.selection.label).toBe("5.6 High");
       await worker.assertSelectedEffort(page, selected);
