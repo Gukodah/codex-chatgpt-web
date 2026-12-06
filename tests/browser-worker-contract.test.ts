@@ -2424,14 +2424,16 @@ test("each new tool prompt verifies its connector after the previous Send cleare
   expect(prompts).toEqual(["first task", "follow-up task"]);
 });
 
-test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled", "observer pending"])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
+test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "page closed", "cancelled", "observer pending"])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
   const imageUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const fileName = "codex-input-image-1.png";
+  const uploadedName = outcome === "converted to WebP" ? "codex-input-image-1(20261202-091435).webp" : fileName;
   const abort = new AbortController();
   const confirmationDeadline = new AbortController();
   const calls: Array<[string, string?]> = [];
   let selectedPaths: string[] = [];
   let attachedSignal: AbortSignal | undefined;
+  let previewMatches = false;
   const send = {
     isEnabled: async () => {
       calls.push(["sendEnabled"]);
@@ -2445,7 +2447,7 @@ test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled
     waitFor: async (state: { state: string; timeout: number }) => {
       expect(state).toMatchObject({ state: "visible", timeout: 60_000 });
       calls.push(["fileTile", fileName]);
-      if (!selectedPaths.length || outcome === "missing") {
+      if (!selectedPaths.length || !previewMatches || outcome === "missing") {
         throw Object.assign(new Error("private file locator"), { name: "TimeoutError" });
       }
       if (outcome === "page closed") throw new Error("Target page has been closed");
@@ -2454,14 +2456,20 @@ test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled
       }
     },
   };
+  function matchingPreview(name: RegExp) {
+    expect(fileName).toMatch(name);
+    expect("codex-input-image-1(20261124-215438).png").toMatch(name);
+    expect("codex-input-image-10.png").not.toMatch(name);
+    expect("codex-input-image-10.webp").not.toMatch(name);
+    previewMatches = name.test(uploadedName);
+    return preview;
+  }
   const composerForm = {
     getByRole: (role: string, options: { name: RegExp }) => {
       expect(["button", "group"]).toContain(role);
-      expect(options.name.test(fileName)).toBe(true);
-      expect(options.name.test("codex-input-image-10.png")).toBe(false);
-      return preview;
+      return matchingPreview(options.name);
     },
-    getByAltText: () => preview,
+    getByAltText: matchingPreview,
     locator: (selector: string) => {
       if (/^(?:\.composer-attachment-surface|\[data-composer-attachments\]|:not\()/.test(selector)) return preview;
       if (selector === 'input[data-testid="upload-photos-input"], input[type="file"][multiple]:not([accept])') return input;
@@ -2495,7 +2503,7 @@ test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled
         options.signal?.throwIfAborted();
       }
       if (outcome === "unconfirmed upload") return;
-      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: fileName }) } } });
+      uploadEvent({ method: "Network.requestWillBeSent", params: { frameId: "owned", requestId: "upload", request: { method: "POST", url: "https://chatgpt.com/backend-api/files/process_upload_stream", postData: JSON.stringify({ file_name: uploadedName }) } } });
       uploadEvent({ method: "Network.responseReceived", params: { requestId: "upload", response: { status: 200 } } });
     },
   };
@@ -2524,10 +2532,13 @@ test.each(["visible", "missing", "unconfirmed upload", "page closed", "cancelled
     attachFiles(page: unknown, prompt: unknown, signal: AbortSignal): Promise<void>;
   }).attachFiles;
 
-  const deadlineSpy = outcome === "unconfirmed upload"
+  const usesTestDeadline = outcome === "unconfirmed upload" || outcome === "converted to WebP";
+  const deadlineSpy = usesTestDeadline
     ? spyOn(AbortSignal, "timeout").mockReturnValue(confirmationDeadline.signal)
     : undefined;
-  const watchdog = outcome === "unconfirmed upload" ? setTimeout(() => abort.abort(), 500) : undefined;
+  const watchdog = usesTestDeadline
+    ? setTimeout(() => confirmationDeadline.abort(new DOMException("Upload timed out", "TimeoutError")), 1_000)
+    : undefined;
   const attach = attachFiles.call({ activeComposer: async () => composer }, page, {
     images: [{ ref: "codex-input-image-1", imageUrl }],
   }, abort.signal).finally(() => {

@@ -4,14 +4,14 @@ import { chatGptAttachmentNamePattern } from "../../chatgpt-ui/composer";
 import { ChatGptWebAdapterError } from "./adapter-error";
 
 /** Observe only processing requests for files attached by this turn, on its owned frame. */
-export async function observeChatGptAttachmentUploads(page: Page, names: string[]) {
+export async function observeChatGptAttachmentUploads(page: Page, files: ReadonlyArray<{ name: string; mimeType: string }>) {
   const session = await page.context().newCDPSession(page);
   const origin = new URL(page.url()).origin;
   const { frameTree } = await session.send("Page.getFrameTree").catch(async error => {
     await session.detach().catch(() => {});
     throw error;
   });
-  const expected = names.map(name => ({ name, pattern: chatGptAttachmentNamePattern(name) }));
+  const expected = files.map(({ name, mimeType }) => ({ name, pattern: chatGptAttachmentNamePattern(name, mimeType) }));
   const matchExpectedName = (candidate: unknown): string | undefined =>
     typeof candidate === "string" ? expected.find(entry => entry.pattern.test(candidate))?.name : undefined;
   const completed = new Set<string>();

@@ -120,6 +120,7 @@ test("coexisting Latest and 6 rows resolve 6 to explicit 6 and 6.2 to Latest wit
       getByRole: (_role: string, options: { name: RegExp }) => {
         const hits = labels.filter(label => options.name.test(label));
         return {
+          or() { return this; }, // These legacy rows have plain text and no subtitle.
           count: async () => hits.length,
           getAttribute: async () => { matched.push(...hits); return "true"; },
           waitFor: async () => { throw new Error("unexpected wait"); },
@@ -134,6 +135,12 @@ test("coexisting Latest and 6 rows resolve 6 to explicit 6 and 6.2 to Latest wit
 
 test("GPT-5.6 row accepts the observed retirement notice without weakening exact identity (#1013)", async () => {
   for (const [labels, accepted] of [
+    [["GPT-5.6"], true],
+    [["GPT-5.6 Leaving on December 23"], true],
+    [["GPT-5.6Leaving on December 23"], true],
+    [["GPT-5.6 Preview"], false],
+    [["GPT-5.60 Leaving on December 23"], false],
+    [["GPT-5.6", "GPT-5.6 Sol"], false],
     [["GPT-5.6 Sol"], true],
     [["GPT-5.6 Sol Leaving on December 23"], true],
     [["GPT-5.6 SolLeaving on December 23"], true],
@@ -146,6 +153,7 @@ test("GPT-5.6 row accepts the observed retirement notice without weakening exact
   ] as const) {
     const menu = { menu: {
       getByRole: (_role: string, options: { name: RegExp }) => ({
+        or() { return this; }, // These cases supply accessible names without structured subtitles.
         count: async () => labels.filter(label => options.name.test(label)).length,
         getAttribute: async () => "true",
         waitFor: async () => { throw new Error("Requested family is absent"); },
