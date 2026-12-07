@@ -230,7 +230,7 @@ test.skipIf(!executable)('file-ready without terminal completion fails when the 
  },()=>new Response(JSON.stringify({event:'file.processing.file_ready'})+'\n',{headers:{'content-type':'application/x-ndjson'}}));
 },10000);
 
-test.skipIf(!executable)("five renamed image previews confirm all uploads before a single Send (#1000)", async () => {
+test.skipIf(!executable)("five WebP-renamed image previews confirm all uploads before a single Send (#1000)", async () => {
   const images = Array.from({ length: 5 }, (_, i) => ({
     ...prompt.images[0]!, ref: `codex-input-image-${i + 1}`,
   }));
@@ -243,7 +243,7 @@ test.skipIf(!executable)("five renamed image previews confirm all uploads before
     await page.locator("input").evaluate(input => {
       input.addEventListener("change", () => {
         for (const file of (input as HTMLInputElement).files!) {
-          const name = file.name.replace(".png", "(20261124-215438).png");
+          const name = file.name.replace(".png", "(20261202-091435).webp");
           const tile = document.createElement("button");
           tile.className = "composer-attachment-surface";
           tile.setAttribute("aria-label", name);
@@ -259,7 +259,7 @@ test.skipIf(!executable)("five renamed image previews confirm all uploads before
     expect(submissions).toBe(0);
     expect(await worker.sendAttachedPrompt(page, baseline, undefined, AbortSignal.timeout(5_000), progress)).toBe("mcp_tool_call");
     expect(submissions).toBe(1);
-    expect(received.sort()).toEqual(images.map(image => image.ref + "(20261124-215438).png"));
+    expect(received.sort()).toEqual(images.map(image => image.ref + "(20261202-091435).webp"));
   }, async request => {
     if (new URL(request.url).pathname === "/submit") {
       submissions++;
@@ -272,3 +272,131 @@ test.skipIf(!executable)("five renamed image previews confirm all uploads before
   }, '<form><div id="prompt-textarea" contenteditable="true">Draft</div><input type="file" multiple><div data-composer-attachments></div><button type="submit">Send</button></form>'
     + '<script>document.querySelector("form").onsubmit = e => { e.preventDefault(); fetch("/submit", { method: "POST" }); };</script>');
 }, 15_000);
+
+test.skipIf(!executable)("mixed PNG, JPEG, and ordinary-file uploads require their independent processing completions", async () => {
+  const expected = [
+    { name: "first.png", mimeType: "image/png" },
+    { name: "second.jpeg", mimeType: "image/jpeg" },
+    { name: "notes.txt", mimeType: "text/plain" },
+  ];
+  const requests: string[] = [];
+  await fixture(async (browser, base) => {
+    const page = await browser.newPage();
+    await page.goto(base);
+    const observer = await observeChatGptAttachmentUploads(page, expected);
+    try {
+      let resolved = false;
+      void observer.wait().then(() => { resolved = true; }).catch(() => {});
+      const waitForCount = async (count: number) => {
+        const deadline = Date.now() + 3000;
+        while (observer.completedCount < count && Date.now() < deadline) await Bun.sleep(20);
+        expect(observer.completedCount).toBe(count);
+      };
+      const send = async (file_name: string, file_id: string) => page.evaluate(async params => {
+        await fetch("/backend-api/files/process_upload_stream", { method: "POST", body: JSON.stringify(params) });
+      }, { file_name, file_id });
+      await send("first (1).webp", "file-first");
+      await send("notes.webp", "unrelated-file");
+      await waitForCount(1);
+      expect(resolved).toBe(false);
+      await send("notes.txt", "file-notes");
+      await waitForCount(2);
+      expect(resolved).toBe(false);
+      await send("second(20261202-091435).webp", "file-second");
+      await observer.wait(AbortSignal.timeout(3000));
+      expect(observer.completedCount).toBe(3);
+      expect(resolved).toBe(true);
+      expect(requests).toEqual(["first (1).webp", "notes.webp", "notes.txt", "second(20261202-091435).webp"]);
+    } finally { await observer.dispose(); }
+  }, async request => {
+    const { file_name, file_id } = await request.json() as { file_name: string; file_id: string };
+    requests.push(file_name);
+    return new Response(`${JSON.stringify({ event: "file.processing.completed", file_id })}\n`, {
+      headers: { "content-type": "application/x-ndjson" },
+    });
+  });
+}, 15_000);
+
+test.skipIf(!executable)("overlapping WebP names prefer the exact attachment and complete independently", async () => {
+  await fixture(async (browser, base) => {
+    const page = await browser.newPage();
+    await page.goto(base);
+    const observer = await observeChatGptAttachmentUploads(page, [
+      { name: "photo.png", mimeType: "image/png" },
+      { name: "photo.webp", mimeType: "image/webp" },
+    ]);
+    let resolved = false;
+    void observer.wait().then(() => { resolved = true; }).catch(() => {});
+    try {
+      await page.evaluate(() => {
+        void fetch("/backend-api/files/process_upload_stream", {
+          method: "POST",
+          body: JSON.stringify({ file_name: "photo.webp", file_id: "original-webp" }),
+        });
+      });
+      await Bun.sleep(30);
+      await page.evaluate(async () => {
+        await fetch("/backend-api/files/process_upload_stream", {
+          method: "POST",
+          body: JSON.stringify({ file_name: "photo (1).webp", file_id: "converted-png" }),
+        });
+      });
+      const deadline = Date.now() + 3000;
+      while (observer.completedCount < 1 && Date.now() < deadline) await Bun.sleep(20);
+      expect(observer.completedCount).toBe(1);
+      expect(resolved).toBe(false);
+      await observer.wait(AbortSignal.timeout(3000));
+      expect(observer.completedCount).toBe(2);
+    } finally {
+      await observer.dispose();
+    }
+  }, async request => {
+    const { file_id } = await request.json() as { file_id: string };
+    if (file_id === "original-webp") await Bun.sleep(200);
+    return new Response(`${JSON.stringify({ event: "file.processing.completed", file_id })}\n`, {
+      headers: { "content-type": "application/x-ndjson" },
+    });
+  });
+}, 10_000);
+
+test.skipIf(!executable)("duplicate attachment names retain separate completion identities", async () => {
+  await fixture(async (browser, base) => {
+    const page = await browser.newPage();
+    await page.goto(base);
+    const observer = await observeChatGptAttachmentUploads(page, [
+      { name: "duplicate.png", mimeType: "image/png" },
+      { name: "duplicate.png", mimeType: "image/png" },
+    ]);
+    let resolved = false;
+    void observer.wait().then(() => { resolved = true; }).catch(() => {});
+    try {
+      await page.evaluate(() => {
+        void fetch("/backend-api/files/process_upload_stream", {
+          method: "POST",
+          body: JSON.stringify({ file_name: "duplicate.png", file_id: "second-upload" }),
+        });
+      });
+      await Bun.sleep(30);
+      await page.evaluate(async () => {
+        await fetch("/backend-api/files/process_upload_stream", {
+          method: "POST",
+          body: JSON.stringify({ file_name: "duplicate.png", file_id: "first-upload" }),
+        });
+      });
+      const deadline = Date.now() + 3000;
+      while (observer.completedCount < 1 && Date.now() < deadline) await Bun.sleep(20);
+      expect(observer.completedCount).toBe(1);
+      expect(resolved).toBe(false);
+      await observer.wait(AbortSignal.timeout(3000));
+      expect(observer.completedCount).toBe(2);
+    } finally {
+      await observer.dispose();
+    }
+  }, async request => {
+    const { file_id } = await request.json() as { file_id: string };
+    if (file_id === "second-upload") await Bun.sleep(200);
+    return new Response(`${JSON.stringify({ event: "file.processing.completed", file_id })}\n`, {
+      headers: { "content-type": "application/x-ndjson" },
+    });
+  });
+}, 10_000);
