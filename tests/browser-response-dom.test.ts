@@ -624,6 +624,43 @@ test("unmatched final blocks report structural evidence without exposing answer 
   }
 });
 
+test("an empty paragraph inserted during final rendering does not interrupt an already-streamed answer", async () => {
+  const [streaming, completed] = await snapshots(`<section id="turn"><div class="markdown">
+    <p>First paragraph.</p><p>Second paragraph.</p><p>Final paragraph.</p>
+  </div></section>`, [doc => {
+    doc.querySelector("p")!.insertAdjacentHTML("afterend", "<p><br></p>");
+    doc.getElementById("turn")!.insertAdjacentHTML("beforeend", '<button data-testid="copy-turn-action-button">Copy</button>');
+  }]);
+  const buffer = new ChatGptMarkdownBuffer(undefined, 0);
+  const streamed = buffer.observe(streaming!.markdownSegments, 0);
+  expect(streamed).toBe("First paragraph.\n\nSecond paragraph.");
+  expect(completed!.completionActionVisible).toBeTrue();
+  expect(buffer.observe(completed!.markdownSegments, 1)).toBe("");
+  const final = buffer.finish();
+  expect(final.markdown).toBe("First paragraph.\n\nSecond paragraph.\n\nFinal paragraph.");
+  expect(streamed + final.delta).toBe(final.markdown);
+});
+
+test("an empty trailing paragraph cannot make the current answer paragraph stream early", async () => {
+  const [draft, revised] = await snapshots(`<section id="turn"><div class="markdown">
+    <p id="answer">Draft.</p><p><br></p>
+  </div></section>`, [doc => { doc.getElementById("answer")!.textContent = "Revised answer."; }]);
+  const buffer = new ChatGptMarkdownBuffer(undefined, 0);
+  expect(buffer.observe(draft!.markdownSegments, 0)).toBe("");
+  expect(buffer.observe(revised!.markdownSegments, 1)).toBe("");
+  expect(buffer.finish()).toEqual({ markdown: "Revised answer.", delta: "Revised answer." });
+});
+
+test("a committed answer paragraph emptied in place is still a consistency error", async () => {
+  const [original, edited] = await snapshots(`<section id="turn"><div class="markdown">
+    <p id="first">First paragraph.</p><p>Final paragraph.</p>
+  </div></section>`, [doc => { doc.getElementById("first")!.innerHTML = "<br>"; }]);
+  const buffer = new ChatGptMarkdownBuffer(undefined, 0);
+  expect(buffer.observe(original!.markdownSegments, 0)).toBe("First paragraph.");
+  expect(buffer.observe(edited!.markdownSegments, 1)).toBe("");
+  expect(() => buffer.finish()).toThrow("changed a completed text block");
+});
+
 test("recreated horizontal rules preserve their Markdown and position among delivered paragraphs", async () => {
   const html = `<section id="turn"><div class="markdown"><p>First.</p><hr><p>Middle.</p><hr><p>Last.</p><p>Pending.</p></div></section>`;
   const frames = await snapshots(html, [doc => {
