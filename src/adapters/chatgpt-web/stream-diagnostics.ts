@@ -27,7 +27,7 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-/** Metadata projection. It never supplies answer text, completion or tool authority. */
+/** Metadata projection for owned responses, supporting final DOM recovery and exact service size rejection. */
 export class ChatGptStreamProjection {
   private buffer = "";
   private discarding = false;
@@ -44,6 +44,7 @@ export class ChatGptStreamProjection {
   private messageSequence = 0;
   private done = false;
   private serviceError = false;
+  private sizeRejection = false;
   private readonly formats = new Map<string, number>();
   private omittedFormats = 0;
 
@@ -63,6 +64,9 @@ export class ChatGptStreamProjection {
       this.buffer = this.buffer.slice(-3); // Retain a possible split CRLF delimiter only.
     }
   }
+
+  /** #1037: ChatGPT can cancel the stream right after this event, so it never finishes normally. */
+  hasSizeRejection(): boolean { return this.sizeRejection; }
 
   snapshot() {
     return { frames: this.frames, doneMarker: this.done, serviceError: this.serviceError,
@@ -97,6 +101,9 @@ export class ChatGptStreamProjection {
     }
     this.formats.set(shape, (this.formats.get(shape) ?? 0) + 1);
     if (event.error || event.error_code) this.serviceError = true;
+    // These are top-level service fields, not model text or a localized error message.
+    if (event.error_code === "input_too_large" && event.error_reason === "last_user_message"
+      && typeof event.error === "string" && event.error.length > 0) this.sizeRejection = true;
     if (object(event.message)) { this.message(event.message); return; }
     this.patch(event);
   }
@@ -195,7 +202,10 @@ export class ChatGptStreamDiagnostics {
   private completedRequest?: number;
   private completionConsumed = false;
 
-  constructor(private readonly report: (state: Record<string, unknown>) => void) {}
+  constructor(
+    private readonly report: (state: Record<string, unknown>) => void,
+    private readonly onSizeRejection?: () => void,
+  ) {}
 
   begin(): void {
     this.submission += 1;
@@ -273,6 +283,8 @@ export class ChatGptStreamDiagnostics {
         void Promise.resolve(capture.enabling).then(() => {
           if (generation !== this.generation || this.captures.get(id) !== capture) return;
           this.emit(capture); this.captures.delete(id);
+          // Only the current submission may classify the turn; an earlier stage's stream cannot.
+          if (capture.submission === this.submission && capture.projection.hasSizeRejection()) this.onSizeRejection?.();
         });
       };
       session.on("Network.loadingFinished", event => finish(event.requestId, "finished"));
