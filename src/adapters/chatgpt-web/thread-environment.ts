@@ -22,7 +22,7 @@ import {
   type ChatGptSandboxPolicy,
   type ChatGptTurnEnvironment,
 } from "./environment";
-import { latestCodexRolloutFilesystem, resolveCurrentCodexRolloutEnvironment } from "./codex-rollout-environment";
+import { resolveCurrentCodexRolloutEnvironment } from "./codex-rollout-environment";
 import { ChatGptWebAdapterError } from "./adapter-error";
 
 interface StoredThreadEnvironment {
@@ -215,17 +215,18 @@ export class ChatGptThreadEnvironmentStore {
         ? unattributedChatGptEnvironmentMessages(parsed) : undefined;
       const steeringClaim = hasCurrentContext && !currentCompaction
         ? extractChatGptSteeringEnvironmentClaim(parsed) : undefined;
-      const calendarDelta = hasCurrentContext && !currentCompaction
-        ? extractChatGptCalendarEnvironmentDelta(parsed) : undefined;
-      const nativeCompaction = hasCurrentContext && !currentCompaction && !initialClaim && !steeringClaim && !calendarDelta
+      const nativeCompaction = hasCurrentContext && !currentCompaction && !initialClaim && !steeringClaim
         ? extractChatGptNativeCompactionEnvironment(parsed) : undefined;
-      if (hasCurrentContext && !currentCompaction && !initialClaim && !historicalMessages && !steeringClaim && !calendarDelta && !nativeCompaction) {
+      const standaloneCalendarDeltas = hasCurrentContext && !currentCompaction && !nativeCompaction
+        ? extractChatGptCalendarEnvironmentDelta(parsed) : undefined;
+      if (hasCurrentContext && !currentCompaction && !initialClaim && !historicalMessages
+        && !steeringClaim && !standaloneCalendarDeltas && !nativeCompaction) {
         console.warn("[chatgpt-web] trusted_environment_recovery rejected=unrecognized_current_context");
         throw error;
       }
       const currentClaim = initialClaim ?? (currentCompaction
         ? extractChatGptContinuationEnvironmentClaim(parsed) : steeringClaim ?? nativeCompaction?.claim);
-      const resolvedCalendarDelta = calendarDelta ?? currentClaim?.calendarDelta;
+      const calendarDeltas = currentClaim?.calendarDeltas ?? standaloneCalendarDeltas;
       const rolloutIdentity = lineage ?? extractChatGptRootThreadMetadata(parsed);
       // Automatic compaction has a current turn_context; standalone compaction has only its
       // source turn_context. Either must be the latest native record, never an arbitrary ancestor.
@@ -241,6 +242,7 @@ export class ChatGptThreadEnvironmentStore {
           ...(compactionSourceTurnId ? { compactionSourceTurnId } : {}),
           ...(historicalMessages ? { historicalEnvironmentMessages: historicalMessages } : {}),
           ...(nativeCompaction ? { compactedEnvironmentItems: nativeCompaction.items } : {}),
+          includeFilesystem: calendarDeltas !== undefined || currentClaim?.filesystemXml !== undefined,
           tools: parsed.context.tools,
         });
         if (rollout) {
@@ -262,7 +264,7 @@ export class ChatGptThreadEnvironmentStore {
             // none containing cwd (#939, #945). That is no conflict when Codex itself recorded
             // exactly this filesystem as current. Those start projects remain workspace context.
             const recorded = !accepted && currentClaim.filesystemXml !== undefined
-              && currentClaim.filesystemXml === latestCodexRolloutFilesystem(rollout.rolloutPath);
+              && currentClaim.filesystemXml === rollout.filesystemXml;
             if (accepted || recorded) {
               const roots = rollout.workspaceRootsDeclared
                 ? [...rolloutEnvironment.roots, ...currentClaim.environment.roots.filter(root => !nativeRoots.has(pathIdentity(root)))]
@@ -273,11 +275,18 @@ export class ChatGptThreadEnvironmentStore {
               }
             }
           }
-          if (resolvedCalendarDelta) {
+          if (calendarDeltas) {
             const nativeRoots = new Set(rolloutEnvironment.roots.map(pathIdentity));
-            if (resolvedCalendarDelta.filesystemProfiles.some(profile => profile !== rollout.filesystemProfileXml)
-              || resolvedCalendarDelta.workspaceRoots.some(roots => roots.length !== nativeRoots.size
-                || roots.some(root => !nativeRoots.has(root)))) {
+            // After compaction, Desktop can repeat only the visualization root at midnight.
+            // The exact native Full Access filesystem corroborates that contextual subset
+            // while the resolved environment retains its project roots and execution policy.
+            const conflicts = calendarDeltas.some(delta => {
+              if (delta.filesystemProfile !== rollout.filesystemProfileXml) return true;
+              const roots = delta.workspaceRoots;
+              return roots !== undefined && delta.filesystemXml !== rollout.filesystemXml
+                && (roots.length !== nativeRoots.size || roots.some(root => !nativeRoots.has(root)));
+            });
+            if (conflicts) {
               throw new Error("Calendar environment delta conflicts with its current Codex rollout");
             }
           }

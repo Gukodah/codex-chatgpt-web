@@ -29,7 +29,7 @@ export interface CodexRolloutEnvironment {
   workspaceRootsDeclared: boolean;
   /** Native model-visible projection; never used to grant execution permissions. */
   filesystemProfileXml?: string;
-  rolloutPath: string;
+  filesystemXml?: string;
 }
 
 const CODEX_ID_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -255,19 +255,14 @@ function latestRolloutPayload(
  * envelope and world_state, whose partial records are JSON merge patches; see
  * codex-rs/core/src/context/world_state/environment.rs (rust-v0.166.0). Compared only, never parsed.
  */
-export function latestCodexRolloutFilesystem(rolloutPath: string): string | undefined {
-  const fd = openSync(rolloutPath, "r");
-  try {
-    const latest = latestRolloutPayload(fd, fstatSync(fd).size, "world_state", payload => {
-      const environments = record(payload?.state)?.environments;
-      return payload?.full === true || environments === null
-        || (record(environments) !== undefined && "filesystem" in record(environments)!);
-    });
-    const filesystem = record(record(latest?.state)?.environments)?.filesystem;
-    return typeof filesystem === "string" ? filesystem : undefined;
-  } finally {
-    closeSync(fd);
-  }
+function latestCodexRolloutFilesystem(fd: number, size: number): string | undefined {
+  const latest = latestRolloutPayload(fd, size, "world_state", payload => {
+    const environments = record(payload?.state)?.environments;
+    return payload?.full === true || environments === null
+      || (record(environments) !== undefined && "filesystem" in record(environments)!);
+  });
+  const filesystem = record(record(latest?.state)?.environments)?.filesystem;
+  return typeof filesystem === "string" ? filesystem : undefined;
 }
 
 function verifyCompactedEnvironmentItems(fd: number, size: number, items: Record<string, unknown>[]): void {
@@ -782,6 +777,7 @@ export function resolveCurrentCodexRolloutEnvironment(options: {
   tools?: readonly CodexTool[];
   historicalEnvironmentMessages?: ChatGptUnattributedEnvironmentMessage[];
   compactedEnvironmentItems?: Record<string, unknown>[];
+  includeFilesystem?: boolean;
 }): CodexRolloutEnvironment | undefined {
   const { codexHome, lineage, turnId, tools, compactionSourceTurnId } = options;
   const nativeThreadId = CODEX_ID.test(lineage.threadId);
@@ -838,7 +834,9 @@ export function resolveCurrentCodexRolloutEnvironment(options: {
         verifyCompactedEnvironmentItems(fd, size, options.compactedEnvironmentItems);
       }
       const filesystemProfileXml = renderFilesystemProfile(latest.permission_profile, environment.roots);
-      matching.push({ environment, workspaceRootsDeclared, filesystemProfileXml, rolloutPath });
+      const filesystemXml = options.includeFilesystem && environment.sandboxPolicy.type === "dangerFullAccess"
+        ? latestCodexRolloutFilesystem(fd, size) : undefined;
+      matching.push({ environment, workspaceRootsDeclared, filesystemProfileXml, filesystemXml });
     } finally {
       closeSync(fd);
     }
