@@ -1609,6 +1609,44 @@ describe("trusted Codex task environment continuity", () => {
     expect(() => new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome).resolve(request)).toThrow("Compaction continuation environment conflicts");
   });
 
+  test.each([false, true])("midnight repeats the recorded Desktop filesystem (compaction=%s)", compacted => {
+    const { codexHome, request, body, visualization, filesystem, envelope, worldState, environment, writeRollout } = currentRootsFixture();
+    const recorded = filesystem([visualization]);
+    if (compacted) {
+      const instruction = body.input[1]!;
+      instruction.internal_chat_message_metadata_passthrough = { turn_id: rolloutParentId };
+      const summary = "Midnight checkpoint";
+      rememberCompactionContinuation({ ...request, _compactionRequest: true }, extractChatGptTurnIdentity(request), [
+        { turnId: rolloutParentId, content: instruction.content },
+      ], summary);
+      body.input.push({ type: "compaction", encrypted_content: encodeCompactionSummary(summary) });
+      environment.content[0]!.text = envelope(recorded, root);
+    } else {
+      body.input.shift();
+    }
+    const calendar = {
+      ...environment, id: "msg_midnight_current_roots",
+      content: [{ type: "input_text", text: envelope(recorded).replace("2026-10-29", "2026-10-30") }],
+    };
+    body.input.push(calendar);
+    const datePatch = { type: "world_state", payload: { full: false, state: { environments: { current_date: "2026-10-30" } } } };
+    writeRollout([worldState(true, recorded), datePatch]);
+    expect(isChatGptCompactionContinuation(request)).toBe(compacted);
+    const store = new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome);
+    const resolveCurrent = () => store.resolve(request);
+    const roots = compacted ? [root, visualization] : [root];
+    expect(resolveCurrent()).toMatchObject({ cwd: root, roots, writableRoots: roots, sandboxPolicy: { type: "dangerFullAccess" } });
+
+    const valid = calendar.content[0]!.text;
+    calendar.content[0]!.text = valid.replace(recorded, filesystem([visualization, dirname(root)]));
+    expect(resolveCurrent).toThrow("Calendar environment delta conflicts");
+    calendar.content[0]!.text = valid;
+    for (const newer of [worldState(false, null), worldState(false, filesystem([root]))]) {
+      writeRollout([worldState(true, recorded), datePatch, newer]);
+      expect(resolveCurrent).toThrow();
+    }
+  });
+
   test("current roots need Codex's exact current record and never change cwd, permissions or the turn", () => {
     const { codexHome, request, visualization, filesystem, envelope, worldState, environment, context, writeRollout } = currentRootsFixture();
     const resolveCurrent = () => new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome).resolve(request);
@@ -2369,6 +2407,20 @@ describe("trusted Codex task environment continuity", () => {
       checkpoint.encrypted_content = "different checkpoint";
       expect(() => store.resolve(request)).toThrow("native compaction");
       checkpoint.encrypted_content = checkpointText;
+      const calendar = {
+        ...current, id: "msg_midnight_after_native_compaction",
+        content: [{ type: "input_text", text: "<environment_context><current_date>2026-10-30</current_date>"
+          + "<filesystem>" + dangerFullAccessProfileXml + "</filesystem></environment_context>" }],
+        internal_chat_message_metadata_passthrough: {
+          turn_id: rolloutTurnId, content_item_kinds: ["environments.environment_context"],
+        },
+      };
+      body.input.push(calendar);
+      expect(store.resolve(request).cwd).toBe(root);
+      checkpoint.encrypted_content = "different checkpoint";
+      expect(() => store.resolve(request)).toThrow("native compaction");
+      checkpoint.encrypted_content = checkpointText;
+      body.input.pop();
       body.input.push({ ...current, id: "msg_extra_environment" });
       expect(() => store.resolve(request)).toThrow();
       body.input.pop();

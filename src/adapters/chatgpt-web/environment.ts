@@ -396,9 +396,10 @@ export function isChatGptCompactionContinuation(parsed: CodexParsedRequest): boo
       : isAcceptedCompactionContinuation(parsed, identity, revision));
 }
 
-export interface ChatGptCalendarEnvironmentDelta {
-  workspaceRoots: string[][];
-  filesystemProfiles: string[];
+interface ChatGptCalendarEnvironmentDelta {
+  workspaceRoots?: string[];
+  filesystemProfile: string;
+  filesystemXml: string;
 }
 
 export interface ChatGptEnvironmentClaim {
@@ -410,7 +411,7 @@ export interface ChatGptEnvironmentClaim {
    */
   statesNetworkAccess: boolean;
   /** Later calendar fragments remain claims until the current rollout corroborates them. */
-  calendarDelta?: ChatGptCalendarEnvironmentDelta;
+  calendarDeltas?: ChatGptCalendarEnvironmentDelta[];
   /** The exact rendered element, comparable only with Codex's own current world state. */
   filesystemXml?: string;
 }
@@ -451,9 +452,9 @@ export function extractChatGptContinuationEnvironmentClaim(parsed: CodexParsedRe
   if (first && updates.some((update, index) => index > 0 && update.index === first.index)) {
     throw new Error("Compaction continuation requires one current native environment claim");
   }
-  const calendarDelta = first && extractChatGptCalendarEnvironmentDelta(parsed, { afterEnvironmentIndex: first.index });
-  if (!first || !calendarDelta) throw new Error("Compaction continuation requires one current native environment claim");
-  return { ...environmentClaim(parsed, first.text), calendarDelta };
+  const calendarDeltas = first && extractChatGptCalendarEnvironmentDelta(parsed, { afterEnvironmentIndex: first.index });
+  if (!first || !calendarDeltas) throw new Error("Compaction continuation requires one current native environment claim");
+  return { ...environmentClaim(parsed, first.text), calendarDeltas };
 }
 
 /**
@@ -469,13 +470,16 @@ export function extractChatGptNativeCompactionEnvironment(parsed: CodexParsedReq
   const body = record(parsed._rawBody);
   const input = Array.isArray(body?.input) ? body.input : [];
   if (!turnId) return undefined;
+  const activeIndex = input.findLastIndex(value => isNativeInstruction(record(value), clientTurnMetadata(parsed)));
+  if (activeIndex < 0 || itemTurnId(input[activeIndex]) !== turnId) return undefined;
   const claims = input.flatMap((value, index) => {
     const item = record(value);
     return hasEnvironmentContextFragment(item) && (itemTurnId(item) === undefined || itemTurnId(item) === turnId)
       ? [{ item, index }] : [];
   });
-  if (claims.length !== 1) return undefined;
-  const { item, index } = claims[0]!;
+  const preamble = claims.filter(claim => claim.index < activeIndex);
+  if (preamble.length !== 1) return undefined;
+  const { item, index } = preamble[0]!;
   const kinds = record(item.internal_chat_message_metadata_passthrough)?.content_item_kinds;
   if (itemTurnId(item) !== turnId || typeof item.id !== "string" || !item.id
     || !Array.isArray(kinds) || !kinds.includes("environments.environment_context")) return undefined;
@@ -485,12 +489,14 @@ export function extractChatGptNativeCompactionEnvironment(parsed: CodexParsedReq
   });
   if (checkpoints.length !== 1) return undefined;
   const checkpoint = checkpoints[0]!;
-  const activeIndex = input.findLastIndex(value => isNativeInstruction(record(value), clientTurnMetadata(parsed)));
   if (checkpoint.index <= index || activeIndex <= checkpoint.index
-    || itemTurnId(input[activeIndex]) !== turnId
     || typeof checkpoint.item.id !== "string" || !checkpoint.item.id
     || typeof checkpoint.item.encrypted_content !== "string" || !checkpoint.item.encrypted_content) return undefined;
-  return { claim: extractChatGptContinuationEnvironmentClaim(parsed), items: [item, checkpoint.item] };
+  const claim = extractChatGptContinuationEnvironmentClaim(parsed);
+  if (claims.length > preamble.length && !claim.calendarDeltas) {
+    throw new Error("Unexpected environment update after native compaction");
+  }
+  return { claim, items: [item, checkpoint.item] };
 }
 
 /**
@@ -541,7 +547,7 @@ export function extractChatGptSteeringEnvironmentClaim(parsed: CodexParsedReques
 export function extractChatGptCalendarEnvironmentDelta(
   parsed: CodexParsedRequest,
   options?: { afterEnvironmentIndex: number },
-): ChatGptCalendarEnvironmentDelta | undefined {
+): ChatGptCalendarEnvironmentDelta[] | undefined {
   const metadata = clientTurnMetadata(parsed);
   const turnId = extractChatGptTurnIdentity(parsed).turnId;
   if (!metadata || !turnId) return undefined;
@@ -563,14 +569,14 @@ export function extractChatGptCalendarEnvironmentDelta(
   // shape is contextual; it grants neither filesystem authority nor child ownership.
   const subagentUuidLine = String.raw`-[ \t]+[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?::[ \t]*[^<>\r\n]+)?`;
   const calendarFragment = (text: string) => new RegExp(
-    String.raw`^<environment_context>\s*<current_date>\d{4}-\d{2}-\d{2}<\/current_date>\s*(?:<timezone>[^<>]+<\/timezone>\s*)?<filesystem>\s*(?:<workspace_roots>((?:\s*<root>[^<>]+<\/root>\s*)+)<\/workspace_roots>\s*)?(<permission_profile type="(?:disabled|managed)">[\s\S]*?<\/permission_profile>)\s*<\/filesystem>\s*(?:<subagents>\s*(?:(?:<agent name="[^<>"\r\n]+"\s*\/>\s*)*|${subagentUuidLine}(?:[ \t]*\r?\n[ \t]*${subagentUuidLine})*\s*)<\/subagents>\s*)?<\/environment_context>$`,
+    String.raw`^<environment_context>\s*<current_date>\d{4}-\d{2}-\d{2}<\/current_date>\s*(?:<timezone>[^<>]+<\/timezone>\s*)?(?<filesystem><filesystem>\s*(?:<workspace_roots>(?<roots>(?:\s*<root>[^<>]+<\/root>\s*)+)<\/workspace_roots>\s*)?(?<profile><permission_profile type="(?:disabled|managed)">[\s\S]*?<\/permission_profile>)\s*<\/filesystem>)\s*(?:<subagents>\s*(?:(?:<agent name="[^<>"\r\n]+"\s*\/>\s*)*|${subagentUuidLine}(?:[ \t]*\r?\n[ \t]*${subagentUuidLine})*\s*)<\/subagents>\s*)?<\/environment_context>$`,
   ).exec(text);
   const fragments: string[] = [];
   // Codex renders no workspace_roots for a turn that has none (#936). Such a fragment names
   // no root and no cwd, so it can precede the instruction; with roots it is an ordinary claim.
   const leading = options ? undefined : environmentBeforeUser(input, activeIndex, turnId, metadata);
   const leadingMatch = leading ? calendarFragment(leading) : null;
-  if (leading && leadingMatch && leadingMatch[1] === undefined) fragments.push(leading);
+  if (leading && leadingMatch && leadingMatch.groups?.roots === undefined) fragments.push(leading);
   for (let index = activeIndex + 1; index < input.length; index += 1) {
     const item = record(input[index]);
     if (!hasEnvironmentContextFragment(item)) continue;
@@ -578,11 +584,9 @@ export function extractChatGptCalendarEnvironmentDelta(
     fragments.push(rawMessageText(item).trim());
   }
 
-  let deltas = 0;
-  const workspaceRoots: string[][] = [];
-  const filesystemProfiles: string[] = [];
+  const deltas: ChatGptCalendarEnvironmentDelta[] = [];
   for (const text of fragments) {
-    const match = calendarFragment(text);
+    const match = calendarFragment(text)?.groups;
     if (!match
       || !sandboxMetadataMatchesEnvironment(canonicalSandboxMetadata(metadata), text)
       || [metadata.sandbox_mode, metadata.sandbox].some(value => (
@@ -590,20 +594,23 @@ export function extractChatGptCalendarEnvironmentDelta(
       ))) return undefined;
     // Compare the complete rendered profile against the native record in the store.
     // Only insignificant whitespace between XML tags is normalized.
-    filesystemProfiles.push(match[2]!.replace(/>\s+</g, "><"));
-    if (match[1]) {
+    const delta: ChatGptCalendarEnvironmentDelta = {
+      filesystemProfile: match.profile!.replace(/>\s+</g, "><"),
+      filesystemXml: match.filesystem!,
+    };
+    if (match.roots) {
       let roots: string[];
-      try { roots = [...match[1].matchAll(/<root>([^<]+)<\/root>/g)].map(root => decodeXmlText(root[1]!.trim())); }
+      try { roots = [...match.roots.matchAll(/<root>([^<]+)<\/root>/g)].map(root => decodeXmlText(root[1]!.trim())); }
       catch { return undefined; }
       if (roots.some(root => !isAbsolute(root))) return undefined;
-      workspaceRoots.push([...new Set(roots.map(pathIdentity))]);
+      delta.workspaceRoots = [...new Set(roots.map(pathIdentity))];
     }
-    deltas += 1;
+    deltas.push(delta);
   }
   // A native delta may precede the first assistant response (#812). Its current-turn
   // attribution permits verification, never authority: all repeated roots must agree
   // with the current rollout before the store can accept this update.
-  return deltas > 0 ? { workspaceRoots, filesystemProfiles } : undefined;
+  return deltas.length > 0 ? deltas : undefined;
 }
 
 function environmentBeforeUser(
