@@ -1156,6 +1156,152 @@ test("active composer resolution waits for exactly one visible editor", async ()
   expect(await activeComposer.call({}, page, 500)).toBe(composer);
 });
 
+test("a response evaluation failure only means DOM absence when its identity is missing", async () => {
+  const responseDomSnapshot = (ChatGptBrowserWorker.prototype as any).responseDomSnapshot;
+  const timeout = Object.assign(new Error("locator evaluation timed out"), { name: "TimeoutError" });
+  let count = 0;
+  const locator = {
+    evaluate: async () => { throw timeout; },
+    page: () => ({ isClosed: () => false }),
+    count: async () => count,
+  };
+  const cache = { key: "stale", snapshot: { responsePresent: true } };
+  expect(await responseDomSnapshot.call({}, locator, cache)).toMatchObject({ responsePresent: false });
+  expect(cache.key).toBeUndefined();
+  expect(cache.snapshot).toBeUndefined();
+  count = 1;
+  await expect(responseDomSnapshot.call({}, locator, {})).rejects.toBeInstanceOf(ChatGptBrowserObservationTimeoutError);
+  count = 2;
+  await expect(responseDomSnapshot.call({}, locator, {})).rejects.toThrow("2 DOM nodes");
+});
+
+test.each([
+  ["group:user:accepted", "group:assistant:accepted"],
+  ["accepted-user", "accepted-assistant"],
+])("a missing DOM after a completed upstream final recovers the same accepted turn without resending (%s)", async (user, assistant) => {
+  const recover = (ChatGptBrowserWorker.prototype as any).recoverCompletedResponse;
+  const state = (response: boolean) => ({
+    turnIdentities: response || user.startsWith("group:user:") ? [user, assistant] : [user], userIdentities: [user],
+    responseIdentities: response ? [assistant] : [], visibleStopButtonCount: 0,
+  });
+  let reloads = 0;
+  let evidence = true;
+  const locator = {};
+  const page = {
+    url: () => "https://chatgpt.com/c/owned",
+    isClosed: () => false,
+    reload: async () => { reloads += 1; },
+    locator: () => locator,
+  };
+  const worker = {
+    submissionDomState: async () => state(reloads > 0),
+    reconcileMultipartHistory: async () => {},
+    responseDomSnapshot: async () => ({ responsePresent: true, completionActionVisible: true, visibleText: "Recovered answer" }),
+  };
+  const baseline = { initialTurnIdentities: [], acceptedUserIdentity: user, domCache: {} };
+  const take = () => { const result = evidence; evidence = false; return result; };
+  expect(await recover.call(worker, page, baseline, Date.now() + 10_000, undefined, () => false, take))
+    .toMatchObject({ identity: assistant, locator });
+  expect(reloads).toBe(1);
+  expect(evidence).toBeFalse();
+});
+
+test("a mounted but incomplete assistant shell is reloaded only once and requires visible completion", async () => {
+  const recover = (ChatGptBrowserWorker.prototype as any).recoverCompletedResponse;
+  const user = "group:user:accepted";
+  const assistant = "group:assistant:accepted";
+  let reloads = 0;
+  let reads = 0;
+  let evidence = true;
+  const page = {
+    url: () => "https://chatgpt.com/c/owned", isClosed: () => false,
+    locator: () => ({}), reload: async () => { reloads += 1; },
+  };
+  const worker = {
+    submissionDomState: async () => ({
+      turnIdentities: [user, assistant], userIdentities: [user],
+      responseIdentities: [assistant], visibleStopButtonCount: 0,
+    }),
+    reconcileMultipartHistory: async () => {},
+    responseDomSnapshot: async () => {
+      reads += 1;
+      return { responsePresent: true, completionActionVisible: reads >= 3, visibleText: reads >= 3 ? "Recovered answer" : "" };
+    },
+  };
+  const take = () => { const result = evidence; evidence = false; return result; };
+  expect(await recover.call(worker, page, { initialTurnIdentities: [], acceptedUserIdentity: user, domCache: {} },
+    Date.now() + 10_000, undefined, () => false, take)).toMatchObject({ identity: assistant });
+  expect(reloads).toBe(1);
+  expect(reads).toBe(3);
+  expect(evidence).toBeFalse();
+});
+
+test("a competing turn appearing during recovery observation prevents reloading or delivering the observed answer", async () => {
+  const recover = (ChatGptBrowserWorker.prototype as any).recoverCompletedResponse;
+  const user = "group:user:accepted";
+  const assistant = "group:assistant:accepted";
+  let competing = false;
+  let reloads = 0;
+  let consumed = false;
+  const page = {
+    url: () => "https://chatgpt.com/c/owned", isClosed: () => false,
+    locator: () => ({}), reload: async () => { reloads += 1; },
+  };
+  const worker = {
+    submissionDomState: async () => ({
+      turnIdentities: competing ? [user, assistant, "group:user:foreign", "group:assistant:foreign"] : [user, assistant],
+      userIdentities: competing ? [user, "group:user:foreign"] : [user],
+      responseIdentities: [assistant], visibleStopButtonCount: 0,
+    }),
+    responseDomSnapshot: async () => { competing = true; return { responsePresent: true }; },
+  };
+  expect(await recover.call(worker, page, { initialTurnIdentities: [], acceptedUserIdentity: user, domCache: {} },
+    Date.now() + 10_000, undefined, () => false, () => { consumed = true; return true; })).toBeUndefined();
+  expect(reloads).toBe(0);
+  expect(consumed).toBeFalse();
+});
+
+test("completed SSE cannot reload a temporary or competing conversation or interrupt active work", async () => {
+  const recover = (ChatGptBrowserWorker.prototype as any).recoverCompletedResponse;
+  const user = "group:user:accepted";
+  const assistant = "group:assistant:accepted";
+  let url = "https://chatgpt.com/c/owned";
+  let stop = 0;
+  let foreign = false;
+  let active = false;
+  let toolCalls = 0;
+  let evidence = true;
+  let reloads = 0;
+  const page = { url: () => url, isClosed: () => false, reload: async () => { reloads += 1; } };
+  const worker = { submissionDomState: async () => ({
+    turnIdentities: foreign ? [user, assistant, "group:user:foreign"] : [user, assistant],
+    userIdentities: foreign ? [user, "group:user:foreign"] : [user], responseIdentities: [], visibleStopButtonCount: stop,
+  }) };
+  const baseline = { initialTurnIdentities: [], acceptedUserIdentity: user, domCache: {} };
+  const take = () => { const result = evidence; evidence = false; return result; };
+  const attempt = () => recover.call(worker, page, baseline, Date.now() + 10_000, undefined, () => active, take,
+    { snapshot: () => ({ activeToolCalls: toolCalls }) });
+  url = "https://chatgpt.com/?temporary-chat=true";
+  expect(await attempt()).toBeUndefined();
+  url = "https://chatgpt.com/c/owned";
+  active = true;
+  expect(await attempt()).toBeUndefined();
+  active = false;
+  toolCalls = 1;
+  expect(await attempt()).toBeUndefined();
+  toolCalls = 0;
+  stop = 1;
+  expect(await attempt()).toBeUndefined();
+  stop = 0;
+  foreign = true;
+  expect(await attempt()).toBeUndefined();
+  foreign = false;
+  expect(evidence).toBeTrue();
+  evidence = false;
+  expect(await attempt()).toBeUndefined();
+  expect(reloads).toBe(0);
+});
+
 test("composer verification ignores icon markup while preserving the exact prompt and live editor", async () => {
   const { createWindow } = require("@mixmark-io/domino");
   const links = Array.from({ length: 6 }, (_, index) => `https://drive.google.com/file/d/example-${index}`);
@@ -4273,8 +4419,11 @@ test("both response loops check explicit Stopped thinking before acknowledging f
     const acknowledgement = loop.indexOf(".acknowledgeToolBatch(", failure);
     expect(failure).toBeGreaterThan(0);
     expect(acknowledgement).toBeGreaterThan(failure);
+    const progress = loop.indexOf("if (!snapshot.responsePresent && externalProgressLive)", acknowledgement);
+    const suspension = loop.indexOf("domHealthTracker.suspendForProgress()", progress);
+    expect(progress).toBeGreaterThan(acknowledgement);
+    expect(suspension).toBeGreaterThan(progress);
   }
-  expect((worker.match(/domHealthTracker\.suspendForProgress\(\)/g) ?? []).length).toBe(2);
 });
 
 test("proven MCP progress vetoes every terminal DOM conclusion, not just a missing response", () => {
@@ -4427,6 +4576,38 @@ test("multipart observation surfaces Stopped thinking on its first observation e
   )).rejects.toMatchObject({ code: "chatgpt_stopped_thinking", retryable: false });
   expect(observations).toBe(1);
   expect(acknowledged).toBeFalse();
+});
+
+test("multipart acknowledgement rebinds a stalled DOM probe without another Send", async () => {
+  const absent = { last() { return this; }, filter() { return this; }, isVisible: async () => false,
+    evaluateAll: async () => false, getByText() { return this; }, getByTestId() { return this; } };
+  const oldPage = { isClosed: () => false, locator: () => absent };
+  const newPage = { isClosed: () => false, locator: () => absent };
+  const oldLocator = {};
+  const baseline = {};
+  let observations = 0;
+  let rebinds = 0;
+  const observe = (ChatGptBrowserWorker.prototype as any).waitForMultipartAcknowledgement;
+  const worker = {
+    responseDomSnapshot: async (locator: unknown) => {
+      observations += 1;
+      if (locator === oldLocator) throw new ChatGptBrowserObservationTimeoutError(5);
+      expect(locator).toBe(absent);
+      return { responsePresent: true, stoppedThinkingVisible: true };
+    },
+  };
+  await expect(observe.call(worker, oldPage, { identity: "group:assistant:current", locator: oldLocator },
+    baseline, {}, Date.now() + 2_000, undefined, undefined, undefined, undefined,
+    async (attempt: number, error: unknown, original: unknown) => {
+      rebinds += 1;
+      expect(attempt).toBe(1);
+      expect(error).toBeInstanceOf(ChatGptBrowserObservationTimeoutError);
+      expect(original).toBe(baseline);
+      return { page: newPage, baseline: {} };
+    },
+  )).rejects.toMatchObject({ code: "chatgpt_stopped_thinking", retryable: false });
+  expect(observations).toBe(2);
+  expect(rebinds).toBe(1);
 });
 
 test("the shipped commentary classifier separates answer Markdown from reasoning in a real DOM", () => {

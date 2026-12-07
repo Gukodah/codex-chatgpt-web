@@ -127,6 +127,43 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("picker diagnostics distingui
   } finally { await browser.close(); }
 });
 
+test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("the original conversation reload restores a missing assistant DOM through the real selectors", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const url = "https://chatgpt.com/c/fixture-response-recovery";
+    let documentRequests = 0;
+    let evidence = true;
+    await page.route("**/*", async route => {
+      if (route.request().url() !== url || route.request().method() !== "GET") {
+        await route.abort();
+        return;
+      }
+      documentRequests += 1;
+      const response = documentRequests === 1 ? "" :
+        '<div data-content-search-unit-key="final"><div data-conversation-role="assistant"><div class="markdown"><p>Recovered final answer.</p></div></div></div>'
+        + '<div class="turn-action-controls"><button data-testid="copy-turn-action-button">Copy</button></div>';
+      await route.fulfill({ contentType: "text/html", body:
+        '<section data-turn-key="owned"><div data-user-message-bubble>Submitted prompt</div>' + response + '</section>',
+      });
+    });
+    await page.goto(url);
+    const worker = ChatGptBrowserWorker.prototype as any;
+    const baseline = { initialTurnIdentities: [], acceptedUserIdentity: "group:user:owned", domCache: {} };
+    expect(await page.locator(chatGptAssistantTurnSelector("group:assistant:owned")).count()).toBe(0);
+    const recovered = await worker.recoverCompletedResponse(
+      page, baseline, Date.now() + 10_000, undefined, () => false,
+      () => { const result = evidence; evidence = false; return result; },
+    );
+    expect(recovered?.identity).toBe("group:assistant:owned");
+    const snapshot = await worker.responseDomSnapshot(recovered.locator, {});
+    expect(snapshot).toMatchObject({ responsePresent: true, visibleText: "Recovered final answer.", completionActionVisible: true });
+    expect(documentRequests).toBe(2);
+    expect(evidence).toBeFalse();
+    expect(page.url()).toBe(url);
+  } finally { await browser.close(); }
+}, 20_000);
+
 test.each(["requestfinished", "requestfailed"])("owned SSE keeps a quiet response alive until %s, without declaring completion", async terminal => {
   const frame = {};
   const page = Object.assign(new EventEmitter(), { mainFrame: () => frame, isClosed: () => false });
@@ -183,6 +220,31 @@ test("a late final after Stop disappears survives the observed #885 timeline", (
   expect(health.update(final, 125_000)).toBeUndefined();
   expect(completion.update(final, 125_000)).toBeFalse();
   expect(completion.update(final, 127_000)).toBeTrue();
+});
+
+test("a pending owned request extends DOM grace before headers, with a bounded lifetime", () => {
+  const frame = {};
+  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame, isClosed: () => false });
+  const observer = new ChatGptSubmissionRejectionObserver();
+  const request = (owner = frame) => ({
+    method: () => "POST", url: () => "https://chatgpt.com/backend-api/f/conversation", frame: () => owner,
+  });
+  observer.begin(page as any);
+  const now = Date.now();
+  page.emit("request", request({}));
+  expect(observer.hasActiveResponse(now)).toBeFalse();
+  const owned = request();
+  page.emit("request", owned);
+  expect(observer.hasActiveResponse(now + 90_000)).toBeTrue();
+  expect(observer.hasActiveResponse(now + 181_000)).toBeFalse();
+  page.emit("requestfailed", owned);
+  expect(observer.hasActiveResponse(now)).toBeFalse();
+  const next = request();
+  page.emit("request", next);
+  expect(observer.hasActiveResponse()).toBeTrue();
+  page.emit("response", { request: () => next, status: () => 503, headers: () => ({}) });
+  expect(observer.hasActiveResponse()).toBeFalse();
+  observer.dispose();
 });
 
 test("quiet response waiting remains bounded without delaying proven empty completion or lost DOM", () => {

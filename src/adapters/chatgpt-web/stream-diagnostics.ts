@@ -27,7 +27,7 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-/** Diagnostic projection only. It never supplies completion, liveness, retry or tool authority. */
+/** Metadata projection. It never supplies answer text, completion or tool authority. */
 export class ChatGptStreamProjection {
   private buffer = "";
   private discarding = false;
@@ -192,10 +192,29 @@ export class ChatGptStreamDiagnostics {
   private submission = 0;
   private sequence = 0;
   private generation = 0;
+  private completedRequest?: number;
+  private completionConsumed = false;
 
   constructor(private readonly report: (state: Record<string, unknown>) => void) {}
 
-  begin(): void { this.submission += 1; }
+  begin(): void {
+    this.submission += 1;
+    this.completedRequest = undefined;
+    this.completionConsumed = false;
+  }
+
+  /** A terminal final frame permits a same-conversation DOM recovery, never delivery of an answer. */
+  hasCompletedFinal(): boolean {
+    return !this.completionConsumed && this.completedRequest !== undefined && this.completedRequest === this.sequence
+      && ![...this.captures.values()].some(capture => capture.submission === this.submission);
+  }
+
+  takeCompletedFinal(): boolean {
+    if (!this.hasCompletedFinal()) return false;
+    this.completedRequest = undefined;
+    this.completionConsumed = true;
+    return true;
+  }
 
   async attach(page: Page): Promise<void> {
     await this.dispose();
@@ -213,8 +232,10 @@ export class ChatGptStreamDiagnostics {
       session.on("Network.requestWillBeSent", event => {
         if (generation !== this.generation || !this.submission || event.frameId !== frameTree.frame.id || event.request.method !== "POST"
           || event.request.url !== "https://chatgpt.com/backend-api/f/conversation") return;
+        this.completedRequest = undefined;
+        const request = ++this.sequence;
         if (this.captures.size >= 12) { this.report({ unavailable: true, reason: "request_limit" }); return; }
-        this.captures.set(event.requestId, { request: ++this.sequence, submission: this.submission,
+        this.captures.set(event.requestId, { request, submission: this.submission,
           projection: new ChatGptStreamProjection(), pending: [], pendingBytes: 0, streaming: false, unavailable: false });
       });
       session.on("Network.responseReceived", event => {
@@ -266,18 +287,28 @@ export class ChatGptStreamDiagnostics {
     }
   }
 
-  private emit(capture: Capture): void {
+  private emit(capture: Capture, allowRecovery = true): void {
+    const snapshot = capture.projection.snapshot();
+    const final = snapshot.messages.filter(message => message.role === "assistant").at(-1);
+    if (allowRecovery && capture.submission === this.submission && capture.request === this.sequence
+      && capture.status === 200 && capture.streaming && !capture.unavailable
+      && (capture.terminal === "finished" || (capture.terminal === "aborted" && capture.networkError === "net::ERR_ABORTED"))
+      && snapshot.doneMarker && !snapshot.serviceError && !snapshot.incompleteFrame
+      && !snapshot.malformedFrames && !snapshot.oversizedFrames
+      && final?.channel === "final" && final.status === "finished_successfully" && final.endTurn === true) {
+      this.completedRequest = capture.request;
+    }
     this.report({ request: capture.request, submission: capture.submission, status: capture.status,
       terminal: capture.terminal, unavailable: capture.unavailable || !capture.streaming,
       ...(capture.networkError ? { networkError: capture.networkError } : {}),
-      ...capture.projection.snapshot() });
+      ...snapshot });
   }
 
   async dispose(): Promise<void> {
     this.generation += 1;
     for (const capture of this.captures.values()) {
       capture.terminal ??= "detached";
-      this.emit(capture);
+      this.emit(capture, false);
     }
     this.captures.clear();
     const session = this.session;

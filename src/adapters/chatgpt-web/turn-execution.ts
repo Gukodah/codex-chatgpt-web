@@ -807,6 +807,18 @@ export class ChatGptTurnSessions {
     return undefined;
   }
 
+  incompleteResponseError(traceId: string): ChatGptWebAdapterError | undefined {
+    for (const session of this.entries.values()) {
+      if (session.traceId !== traceId) continue;
+      const outcome = session.settledOutcome();
+      if (outcome?.type === "error" && outcome.error instanceof ChatGptWebAdapterError
+        && outcome.error.code === "chatgpt_response_incomplete" && !outcome.error.retryable) {
+        return outcome.error;
+      }
+    }
+    return undefined;
+  }
+
   activeCount(): number {
     this.prune();
     let active = 0;

@@ -781,6 +781,21 @@ export async function responseRequest(
       headers: { "content-type": "application/json" },
     });
   }
+  const incompleteError = traceId ? chatGptTurnSessions.incompleteResponseError(traceId) : undefined;
+  if (incompleteError) {
+    // The initial stream has already reported a terminal accepted-submission failure.
+    // A reconnect cannot recreate that answer and must not launch another inference.
+    return new Response(JSON.stringify({
+      error: {
+        type: incompleteError.errorType,
+        code: incompleteError.code,
+        message: incompleteError.message,
+      },
+    }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  }
   const adapter = adapterFactory(provider);
   const queue = new AsyncEventQueue<AdapterEvent>();
   const abort = new AbortController();
