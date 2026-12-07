@@ -263,7 +263,19 @@ export class ChatGptMarkdownBuffer {
   }
 
   observe(segments: ChatGptMarkdownSegment[], now = Date.now()): string {
-    const reconciled = this.reconcile(segments);
+    // A renderer can insert or remount blank paragraphs without adding Markdown. Keep
+    // mutable references and previously committed identities so real edits still fail.
+    const content = segments.filter(segment => (
+      segment.tag !== "p" || segment.text.trim() || segment.mutableReference
+      || this.committedIdentityIndex(segment) >= 0 || chatGptHtmlToMarkdown(segment.html) !== ""
+    ));
+    const lastObserved = segments.at(-1);
+    const lastContent = content.at(-1);
+    if (lastContent?.streamable && lastObserved && !lastObserved.streamable && lastContent !== lastObserved) {
+      // Removing a trailing placeholder makes the preceding block the live tail again.
+      content[content.length - 1] = { ...lastContent, streamable: false };
+    }
+    const reconciled = this.reconcile(content);
     if (reconciled instanceof ChatGptMarkdownConsistencyError) {
       this.consistencyError = reconciled;
       return "";
@@ -445,17 +457,21 @@ export class ChatGptMarkdownBuffer {
     return pending;
   }
 
+  private committedIdentityIndex(segment: ChatGptMarkdownSegment): number {
+    const sameNode = this.committed.findIndex(committed => segment.key === committed.key);
+    if (sameNode >= 0) return sameNode;
+    return this.committed.findIndex(committed => (
+      segment.sourceStart !== undefined && committed.sourceStart !== undefined
+        && segment.sourceStart === committed.sourceStart && segment.tag === committed.tag
+    ));
+  }
+
   private committedIndex(
     segment: ChatGptMarkdownSegment,
     afterIndex: number,
     matched: ReadonlySet<number>,
   ): number | ChatGptMarkdownConsistencyError | undefined {
-    const sameNode = this.committed.findIndex(committed => segment.key === committed.key);
-    if (sameNode >= 0) return sameNode;
-    const exact = this.committed.findIndex(committed => (
-      segment.sourceStart !== undefined && committed.sourceStart !== undefined
-        && segment.sourceStart === committed.sourceStart && segment.tag === committed.tag
-    ));
+    const exact = this.committedIdentityIndex(segment);
     if (exact >= 0) return exact;
 
     if (segment.sourceStart !== undefined) return undefined;
