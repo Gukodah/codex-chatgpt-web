@@ -230,7 +230,7 @@ test.skipIf(!executable)('file-ready without terminal completion fails when the 
  },()=>new Response(JSON.stringify({event:'file.processing.file_ready'})+'\n',{headers:{'content-type':'application/x-ndjson'}}));
 },10000);
 
-test.skipIf(!executable)("five WebP-renamed image previews confirm all uploads before a single Send (#1000)", async () => {
+for (const suffix of ["(20261124-215438).png", "(20261202-091435).webp"]) test.skipIf(!executable)(`five renamed image previews (${suffix}) confirm all uploads before a single Send (#1000)`, async () => {
   const images = Array.from({ length: 5 }, (_, i) => ({
     ...prompt.images[0]!, ref: `codex-input-image-${i + 1}`,
   }));
@@ -240,10 +240,10 @@ test.skipIf(!executable)("five WebP-renamed image previews confirm all uploads b
   await fixture(async (browser, base) => {
     const page = await browser.newPage();
     await page.goto(base);
-    await page.locator("input").evaluate(input => {
+    await page.locator("input").evaluate((input, suffix) => {
       input.addEventListener("change", () => {
         for (const file of (input as HTMLInputElement).files!) {
-          const name = file.name.replace(".png", "(20261202-091435).webp");
+          const name = file.name.replace(".png", suffix);
           const tile = document.createElement("button");
           tile.className = "composer-attachment-surface";
           tile.setAttribute("aria-label", name);
@@ -252,14 +252,14 @@ test.skipIf(!executable)("five WebP-renamed image previews confirm all uploads b
           void fetch("/backend-api/files/process_upload_stream", { method: "POST", body: JSON.stringify({ file_name: name }) });
         }
       });
-    });
+    }, suffix);
     const worker = Object.create(ChatGptBrowserWorker.prototype);
     const baseline = await worker.captureSubmissionBaseline(page, "Draft");
     await worker.attachFiles(page, { ...prompt, images }, AbortSignal.timeout(5_000));
     expect(submissions).toBe(0);
     expect(await worker.sendAttachedPrompt(page, baseline, undefined, AbortSignal.timeout(5_000), progress)).toBe("mcp_tool_call");
     expect(submissions).toBe(1);
-    expect(received.sort()).toEqual(images.map(image => image.ref + "(20261202-091435).webp"));
+    expect(received.sort()).toEqual(images.map(image => image.ref + suffix));
   }, async request => {
     if (new URL(request.url).pathname === "/submit") {
       submissions++;

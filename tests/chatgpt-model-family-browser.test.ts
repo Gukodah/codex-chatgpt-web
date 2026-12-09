@@ -222,7 +222,10 @@ const dec07Rows = (radix = "") => `
       <div role="menuitemradio" aria-checked="false" data-key="Latest"${radix}><div data-menu-row-content><span>GPT-6.2</span></div></div>
       <div role="menuitemradio" aria-checked="false" data-key="6"${radix}><div data-menu-row-content><span>GPT-6</span></div></div>
       <div role="menuitemradio" aria-checked="false" data-key="5.6"${radix}><div data-menu-row-content><div><span>GPT-5.6</span><span>Leaving on December 23</span></div></div></div>`;
-const keyedSelection = (html: string) => html.replace("selected=row.textContent.trim();", "selected=row.dataset.key||row.textContent.trim();");
+const keyedSelection = (html: string) => html.replace(
+  "selected=row.querySelector('[data-menu-row-content] > :first-child').textContent.trim();",
+  "selected=row.dataset.key||row.querySelector('[data-menu-row-content] > :first-child').textContent.trim();",
+);
 const nov23AdvancedRows = /(<div id="advanced"[^>]*>)[\s\S]*?(\n    <\/div>\n  <\/div><\/div><script>)/;
 
 test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("December 7 picker selects GPT-5.6, GPT-6.2 and GPT-6 rows without Sol in their titles (#1035)", async () => {

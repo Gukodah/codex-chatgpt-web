@@ -44,23 +44,22 @@ const LATEST_ROW = /^(?:Latest|最新|최신)$/i;
 // #1013: the retirement notice can be part of the radio's accessible name.
 // Inline text nodes may concatenate without a space. Accept only the observed
 // suffix, not arbitrary trailing text; the caller still verifies model and effort.
-// The December 5 picker also shows the same family without the Sol suffix.
-const GPT56_ROW = /^GPT[-\s]?5\.6(?:\s+Sol(?:\s+Pro)?)?(?:\s*Leaving on December 23)?$/i;
+const GPT56_ROW = /^GPT[-\s]?5\.6\s+Sol(?:\s+Pro)?(?:\s*Leaving on December 23)?$/i;
 
 // #1013/#1023, Nov 25–29: ChatGPT renders the model title and its localized
 // retirement notice in separate spans. Only the first span identifies the model.
 const gpt56Title = '> [data-menu-row-content] > div:only-of-type > span:first-child:not([hidden], [aria-hidden="true"])'
-  + ':is(:text-is("GPT-5.6"), :text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"))';
+  + ':is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"))';
 const gpt56Notice = gpt56Title + " + span:last-child";
 const noExplicitName = ":not([aria-label], [aria-labelledby])";
 const gpt56NoticeRow = `[role="menuitemradio"]${noExplicitName}:has(${gpt56Notice})`;
 // #1035, live capture 2026-12-07 (English Chat picker): Latest · GPT-6.2 · GPT-6 · GPT-5.6.
 // The 5.6 row drops "Sol"; selecting it announces "5.6 <effort>" (gpt-5-6-thinking).
 // Accounts that still list "GPT-5.6 Sol" beside a plain "GPT-5.6" keep the Sol row.
-const GPT56_PLAIN_ROW = /^GPT[-\s]?5\.6$/i;
-const gpt56PlainNoticeRow = `[role="menuitemradio"]${noExplicitName}:has(`
-  + '> [data-menu-row-content] > div:only-of-type > span:first-child:not([hidden], [aria-hidden="true"])'
-  + ':text-is("GPT-5.6") + span:last-child)';
+const GPT56_PLAIN_ROW = /^GPT[-\s]?5\.6(?:\s*Leaving on December 23)?$/i;
+const gpt56PlainNotice = '> [data-menu-row-content] > div:only-of-type > span:first-child:not([hidden], [aria-hidden="true"])'
+  + ':text-is("GPT-5.6") + span:last-child';
+const gpt56PlainNoticeRow = `[role="menuitemradio"]${noExplicitName}:has(${gpt56PlainNotice})`;
 
 export async function chatGptModelOption(menu: Locator, requested: {
   version: "5.6" | "6" | "6.2"; name: "sol" | "astra";
@@ -219,7 +218,7 @@ const disabledEffort = radio + '[aria-disabled="true"][data-disabled][aria-check
 const lockedPanel = '[data-active="true"][aria-hidden="false"]:not([inert]):not([inert] *)'
   + `:has(> ${enabledFamily}[aria-checked="true"][data-model-selected])`
   + `:has(> ${enabledFamily} [data-menu-row-content] > :text-is("6"))`
-  + `:has(> ${enabledFamily} [data-menu-row-content] > :text-is("GPT-5.6 Sol"), > ${enabledFamily}${noExplicitName} ${gpt56Notice})`
+  + `:has(> ${enabledFamily} [data-menu-row-content] > :is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6")), > ${enabledFamily}${noExplicitName} ${gpt56Notice}, > ${enabledFamily}${noExplicitName} ${gpt56PlainNotice})`
   + `:has(> ${disabledEffort} ~ ${disabledEffort}):not(:has(> ${disabledEffort} ~ ${disabledEffort} ~ ${disabledEffort}))`
   + `:not(:has(> :nth-child(6 of ${radio})))`
   + ':not(:has([role="slider"]))';
