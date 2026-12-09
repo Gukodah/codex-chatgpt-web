@@ -5,7 +5,7 @@
 // Neither package ships in the app: electron-builder is a devDependency and the packaged
 // files are dist/**, electron/** and assets. Our targets are dmg, zip, nsis and AppImage,
 // and Electron itself is downloaded as a zip. Fixes exist only in tar 8 and glob 14, which
-// electron-builder 26.18.0 (2026-12-06) does not accept yet. Remove these entries once it
+// the locked electron-builder 26.15.3 and upstream 26.18.0 still do not accept. Remove these entries once it
 // does. Any advisory not listed here still fails the audit.
 const { spawnSync } = require("node:child_process");
 
@@ -19,6 +19,9 @@ const BUILD_TOOL_ONLY = [
   "GHSA-3wwj-8j6r-q339", "GHSA-98v3-7xjr-fg83", "GHSA-ffhw-4r4q-5cwv", "GHSA-7c32-79xj-j3jp",
   "GHSA-72fp-85cc-g945", "GHSA-ph3c-p786-j4rp", "GHSA-xm6h-2993-3ch9", "GHSA-9hmx-4f52-v64x",
   "GHSA-9239-v992-p74f",
+  // December 2026: async extraction can exhaust the heap on crafted symlink paths.
+  // Both are fixed in tar 8; neither is reachable from the packaged launcher.
+  "GHSA-5qxq-cgm8-6j7r", "GHSA-343g-5v7x-x325",
 ];
 
 const result = spawnSync(process.execPath, ["audit", ...BUILD_TOOL_ONLY.map(id => `--ignore=${id}`)], {
