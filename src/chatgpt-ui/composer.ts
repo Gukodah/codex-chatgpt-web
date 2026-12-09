@@ -18,8 +18,9 @@ function escapeRegExp(value: string): string {
 
 /**
  * 2026-11-24 (#1000): ChatGPT can append a parenthesized numeric/timestamp suffix before the
- * extension (e.g. `codex-input-image-1(20261124-215438).png`). Match the exact filename or that
- * deduplicated variant without colliding with adjacent numbered attachments.
+ * extension (e.g. `codex-input-image-1(20261124-215438).png`). For PNG/JPEG inputs it can also
+ * transcode the file to WebP while retaining the original stem. Match those observed variants
+ * without colliding with adjacent numbered attachments or ordinary non-image files.
  */
 export function chatGptAttachmentNamePattern(fileName: string, mimeType?: string): RegExp {
   const dot = fileName.lastIndexOf(".");

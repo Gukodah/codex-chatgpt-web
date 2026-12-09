@@ -113,6 +113,59 @@ test("unsupported observation does not fail the browser task or claim a successf
   await observer.dispose();
 });
 
+test("only a completed current final SSE permits one recovery of the original conversation", async () => {
+  const session = new EventEmitter() as any;
+  const final = { ...message(), channel: "final", status: "finished_successfully", end_turn: true };
+  let input = "";
+  session.send = async (method: string) => method === "Page.getFrameTree"
+    ? { frameTree: { frame: { id: "main" } } }
+    : method === "Network.streamResourceContent" ? { bufferedData: Buffer.from(input).toString("base64") } : {};
+  session.detach = async () => {};
+  const observer = new ChatGptStreamDiagnostics(() => {});
+  await observer.attach({ context: () => ({ newCDPSession: async () => session }) } as any);
+  const send = async (id: string, body: string, errorText = "net::ERR_ABORTED") => {
+    input = body;
+    session.emit("Network.requestWillBeSent", { requestId: id, frameId: "main",
+      request: { method: "POST", url: "https://chatgpt.com/backend-api/f/conversation" } });
+    session.emit("Network.responseReceived", { requestId: id, response: { status: 200, mimeType: "text/event-stream" } });
+    expect(observer.hasCompletedFinal()).toBeFalse();
+    session.emit("Network.loadingFailed", { requestId: id, canceled: true, errorText });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const done = "data: [DONE]\n\n";
+  const completed = frame({ message: message("first") }) + frame({ v: true }) + frame({ message: final }) + done;
+  try {
+    observer.begin();
+    await send("completed", completed);
+    expect(observer.hasCompletedFinal()).toBeTrue();
+    expect(observer.takeCompletedFinal()).toBeTrue();
+    expect(observer.takeCompletedFinal()).toBeFalse();
+    await send("later-request-same-submission", completed);
+    expect(observer.takeCompletedFinal()).toBeFalse();
+
+    for (const [id, body, error] of [
+      ["no-done", frame({ message: final }), "net::ERR_ABORTED"],
+      ["commentary", frame({ message: { ...final, channel: "commentary" } }) + done, "net::ERR_ABORTED"],
+      ["in-progress", frame({ message: { ...final, status: "in_progress" } }) + done, "net::ERR_ABORTED"],
+      ["error", completed + frame({ error: "service failure" }), "net::ERR_ABORTED"],
+      ["reset", completed, "net::ERR_CONNECTION_RESET"],
+    ] as const) {
+      observer.begin();
+      await send(id, body, error);
+      expect(observer.takeCompletedFinal()).toBeFalse();
+    }
+    observer.begin();
+    await send("completed-again", completed);
+    expect(observer.hasCompletedFinal()).toBeTrue();
+    observer.begin();
+    expect(observer.hasCompletedFinal()).toBeFalse();
+    await send("new-completed", completed);
+    session.emit("Network.requestWillBeSent", { requestId: "new-active", frameId: "main",
+      request: { method: "POST", url: "https://chatgpt.com/backend-api/f/conversation" } });
+    expect(observer.takeCompletedFinal()).toBeFalse();
+  } finally { await observer.dispose(); }
+});
+
 test("failed owned streams export only recognized network codes, including failures before an assistant appears", async () => {
   const reports: any[] = [];
   const session = new EventEmitter() as any;
@@ -163,4 +216,47 @@ test("late events from a detached page cannot change a new page's capture with t
   await observer.dispose();
   expect(reports).toHaveLength(1);
   expect(reports[0]).toMatchObject({ terminal: "detached", unavailable: true, doneMarker: false });
+});
+
+test("a size rejection in a stream ChatGPT cancels is forwarded only for the current submission (#1037)", async () => {
+  const rejections: number[] = [];
+  const session = new EventEmitter() as any;
+  session.send = async (method: string) => method === "Page.getFrameTree"
+    ? { frameTree: { frame: { id: "main" } } }
+    : method === "Network.streamResourceContent" ? { bufferedData: "" } : {};
+  session.detach = async () => {};
+  let submission = 0;
+  const observer = new ChatGptStreamDiagnostics(() => {}, () => rejections.push(submission));
+  await observer.attach({ context: () => ({ newCDPSession: async () => session }) } as any);
+  const tooLarge = { error: "PRIVATE-localizable message", error_code: "input_too_large", error_reason: "last_user_message" };
+  const stream = async (requestId: string, event: unknown, canceled = true) => {
+    session.emit("Network.requestWillBeSent", { requestId, frameId: "main",
+      request: { method: "POST", url: "https://chatgpt.com/backend-api/f/conversation" } });
+    session.emit("Network.responseReceived", { requestId, response: { status: 200, mimeType: "text/event-stream" } });
+    await new Promise(resolve => setImmediate(resolve));
+    session.emit("Network.dataReceived", { requestId, data: Buffer.from(frame(event)).toString("base64") });
+    session.emit("Network.loadingFailed", { requestId, canceled, errorText: "net::ERR_ABORTED" });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  observer.begin(); submission = 1;
+  for (const [id, event] of [
+    ["other-code", { ...tooLarge, error_code: "rate_limited" }],
+    ["other-reason", { ...tooLarge, error_reason: "conversation" }],
+    ["empty-message", { ...tooLarge, error: "" }],
+    ["nested", { v: tooLarge }],
+  ] as const) await stream(id, event);
+  expect(rejections).toEqual([]);
+  await stream("rejected", tooLarge);
+  expect(rejections).toEqual([1]);
+  // A stream from an earlier stage cannot classify the next Send.
+  session.emit("Network.requestWillBeSent", { requestId: "stale", frameId: "main",
+    request: { method: "POST", url: "https://chatgpt.com/backend-api/f/conversation" } });
+  session.emit("Network.responseReceived", { requestId: "stale", response: { status: 200, mimeType: "text/event-stream" } });
+  await new Promise(resolve => setImmediate(resolve));
+  session.emit("Network.dataReceived", { requestId: "stale", data: Buffer.from(frame(tooLarge)).toString("base64") });
+  observer.begin(); submission = 2;
+  session.emit("Network.loadingFailed", { requestId: "stale", canceled: true, errorText: "net::ERR_ABORTED" });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rejections).toEqual([1]);
+  await observer.dispose();
 });

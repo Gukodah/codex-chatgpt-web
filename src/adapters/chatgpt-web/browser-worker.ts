@@ -404,7 +404,7 @@ const chatGptTerminalErrorAlert = (scope: ChatGptTextScope): Locator => scope
 export class ChatGptSubmissionRejectionObserver {
   private page?: Page;
   private generation = 0;
-  private readonly requests = new Set<Request>();
+  private readonly requests = new Map<Request, number>();
   private readonly streams = new Map<Request, Response>();
   private checks: Array<Promise<ChatGptWebAdapterError | undefined>> = [];
   private alertBaseline?: JSHandle<{ hasNewSizeError(): boolean }>;
@@ -417,7 +417,7 @@ export class ChatGptSubmissionRejectionObserver {
     if (!this.page || request.method() !== "POST"
       || request.url() !== "https://chatgpt.com/backend-api/f/conversation"
       || request.frame() !== this.page.mainFrame()) return;
-    this.requests.add(request);
+    this.requests.set(request, Date.now());
     this.sawOwnedRequest = true;
   };
 
@@ -491,6 +491,12 @@ export class ChatGptSubmissionRejectionObserver {
     );
   }
 
+  /** #1037: the stream projection read a size rejection from a stream ChatGPT then cancelled. */
+  observeStreamSizeRejection(): void {
+    if (!this.page || !this.sawOwnedRequest) return;
+    this.observeRejection(Promise.resolve(true));
+  }
+
   /** Capture before Send. Product alerts can replace every turn, outside the bound response. */
   async captureAlertBaseline(): Promise<void> {
     if (!this.page) throw new Error("Cannot capture submission alerts before observing its page");
@@ -534,9 +540,12 @@ export class ChatGptSubmissionRejectionObserver {
     return this.alertFailure;
   }
 
-  /** An owned successful conversation stream is still open, even if Stop is absent. */
-  hasActiveResponse(): boolean {
-    return this.streams.size > 0 && this.page !== undefined && !this.page.isClosed();
+  /** A submitted conversation can be waiting for headers before it has an SSE stream. */
+  hasActiveResponse(now = Date.now()): boolean {
+    if (!this.page || this.page.isClosed()) return false;
+    // A request which never receives headers cannot keep an otherwise idle turn alive forever.
+    return this.streams.size > 0 || [...this.requests.values()].some(started =>
+      now - started < CHATGPT_MULTIPART_RESPONSE_DOM_GRACE_MS);
   }
 
   dispose(): void {
@@ -918,6 +927,18 @@ interface ChatGptAssistantTurnBinding {
   identity: string;
   locator: Locator;
   acceptedTurnIdentities: readonly string[];
+}
+
+interface ChatGptGenerationObservation {
+  active(): boolean;
+  progress(): void;
+  checkFailure?(): Promise<void>;
+  recoverMissing?(
+    page: Page,
+    baseline: ChatGptSubmissionBaseline,
+    deadline: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<ChatGptAssistantTurnBinding | undefined>;
 }
 
 interface ChatGptSubmissionDomState {
@@ -2775,7 +2796,7 @@ export class ChatGptBrowserWorker {
     graceMs: number = CHATGPT_RESPONSE_DOM_GRACE_MS,
     completionTracker?: ChatGptCompletionTracker,
     recoverObservation?: ChatGptObservationRecovery,
-    generation?: { active(): boolean; progress(): void; checkFailure?(): Promise<void> },
+    generation?: ChatGptGenerationObservation,
   ): Promise<ChatGptAssistantTurnBinding> {
     let observationPage = page;
     let observationBaseline = baseline;
@@ -2873,7 +2894,9 @@ export class ChatGptBrowserWorker {
       // observation can prove it is still missing; the explicit turn deadline remains above.
       if (Date.now() >= responseDeadline
         && !chatGptExternalProgressSuppressesDomHealth(progress, Date.now())) {
-        throw new Error("ChatGPT accepted the message but did not expose its assistant turn in the DOM");
+        const recovered = await generation?.recoverMissing?.(observationPage, observationBaseline, deadline, signal);
+        if (recovered) return recovered;
+        throw chatGptResponseIncompleteError("ChatGPT accepted the message but did not expose its assistant turn in the DOM");
       }
       await this.waitForTurnDomOrExternalProgress(
         observationPage,
@@ -2882,6 +2905,111 @@ export class ChatGptBrowserWorker {
         signal,
       );
     }
+  }
+
+  private async recoverCompletedResponse(
+    page: Page,
+    baseline: ChatGptSubmissionBaseline,
+    deadline: number | undefined,
+    signal: AbortSignal | undefined,
+    generationActive: () => boolean,
+    takeCompletedFinal: () => boolean,
+    externalProgress?: ChatGptTurnProgressReader,
+  ): Promise<ChatGptAssistantTurnBinding | undefined> {
+    const user = baseline.acceptedUserIdentity;
+    if (!user || page.isClosed() || signal?.aborted) return undefined;
+    const url = page.url();
+    const route = new URL(url);
+    if (route.origin !== "https://chatgpt.com" || !/^\/c\/[^/]+\/?$/.test(route.pathname)
+      || route.searchParams.has("temporary-chat")) return undefined;
+    const recoveryDeadline = Math.min(deadline ?? Infinity, Date.now() + 30_000);
+    const observe = <T>(operation: Promise<T>): Promise<T> => withBrowserTurnAbort(
+      withChatGptBrowserObservationTimeout(operation, Math.max(1, recoveryDeadline - Date.now())), signal,
+    );
+    const complete = (snapshot: ChatGptResponseDomSnapshot): boolean => snapshot.responsePresent
+      && snapshot.completionActionVisible && snapshot.visibleText.trim().length > 0;
+    const groupedAssistant = user.startsWith("group:user:")
+      ? `group:assistant:${user.slice("group:user:".length)}` : undefined;
+    const known = new Set([...baseline.initialTurnIdentities, user]);
+    if (groupedAssistant) known.add(groupedAssistant);
+    const mayRecover = () => !signal?.aborted && !page.isClosed()
+      && page.url() === url && Date.now() < recoveryDeadline
+      && !generationActive()
+      && !chatGptExternalToolCallsAreInFlight(externalProgress?.snapshot());
+    const ownedAssistant = (state: ChatGptSubmissionDomState): string | undefined => {
+      if (groupedAssistant) return state.responseIdentities.includes(groupedAssistant) ? groupedAssistant : undefined;
+      // The older article renderer gives the response its own identity. Only one
+      // newly observed assistant following the accepted user can belong to this Send.
+      const candidates = state.responseIdentities.filter(identity => !known.has(identity));
+      if (candidates.length !== 1) return undefined;
+      const candidate = candidates[0]!;
+      return state.turnIdentities.indexOf(candidate) > state.turnIdentities.indexOf(user) ? candidate : undefined;
+    };
+    const ownsTurn = (state: ChatGptSubmissionDomState) => {
+      const assistant = ownedAssistant(state);
+      return state.userIdentities.includes(user)
+        && state.userIdentities.every(identity => known.has(identity) && identity !== groupedAssistant)
+        && state.turnIdentities.every(identity => known.has(identity) || identity === assistant)
+        && state.responseIdentities.every(identity => (known.has(identity) && identity !== user) || identity === assistant)
+        && state.visibleStopButtonCount === 0;
+    };
+    const binding = (state: ChatGptSubmissionDomState, identity: string): ChatGptAssistantTurnBinding => ({
+      identity,
+      locator: page.locator(chatGptAssistantTurnSelector(identity)),
+      acceptedTurnIdentities: state.turnIdentities,
+    });
+    if (!mayRecover()) return undefined;
+    const before = await observe(this.submissionDomState(page, {}, signal));
+    if (!ownsTurn(before) || !mayRecover()) return undefined;
+    const assistant = ownedAssistant(before);
+    if (assistant) {
+      const candidate = binding(before, assistant);
+      const snapshot = await observe(this.responseDomSnapshot(candidate.locator, {}));
+      if (!mayRecover()) return undefined;
+      const current = await observe(this.submissionDomState(page, {}, signal));
+      if (!ownsTurn(current) || !mayRecover()) return undefined;
+      if (complete(snapshot) && ownedAssistant(current) === assistant) return binding(current, assistant);
+    }
+    if (!mayRecover() || !takeCompletedFinal()) return undefined;
+
+    // The upstream final frame only authorizes one recovery of the owned, persisted conversation.
+    // Keep the original Send and require the ordinary DOM completion evidence after restoration.
+    try {
+      await withBrowserTurnAbort(page.reload({
+        waitUntil: "domcontentloaded",
+        timeout: Math.max(1, recoveryDeadline - Date.now()),
+      }), signal);
+      baseline.domCache = {};
+      while (mayRecover()) {
+        const state = await observe(this.submissionDomState(page, baseline.domCache, signal));
+        const restoredAssistant = ownedAssistant(state);
+        if (state.turnIdentities.some(identity => !known.has(identity) && identity !== restoredAssistant)
+          || state.visibleStopButtonCount > 0) break;
+        if (ownsTurn(state) && restoredAssistant) {
+          await observe(this.reconcileMultipartHistory(page, baseline, state, signal));
+          const current = await observe(this.submissionDomState(page, baseline.domCache, signal));
+          if (mayRecover() && ownsTurn(current) && ownedAssistant(current) === restoredAssistant) {
+            const candidate = binding(current, restoredAssistant);
+            if (complete(await observe(this.responseDomSnapshot(candidate.locator, {}))) && mayRecover()) {
+              const verified = await observe(this.submissionDomState(page, baseline.domCache, signal));
+              if (mayRecover() && ownsTurn(verified) && ownedAssistant(verified) === restoredAssistant) {
+                return binding(verified, restoredAssistant);
+              }
+              break;
+            }
+            await new Promise(resolveSleep => setTimeout(resolveSleep, 250));
+            continue;
+          }
+          break;
+        }
+        await new Promise(resolveSleep => setTimeout(resolveSleep, 250));
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw chatGptResponseIncompleteError("ChatGPT completed the upstream response, but reloading the original conversation failed");
+    }
+    if (signal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
+    throw chatGptResponseIncompleteError("ChatGPT completed the upstream response, but the original assistant turn could not be restored");
   }
 
   private async reconcileAssistantTurnBinding(
@@ -3550,7 +3678,8 @@ export class ChatGptBrowserWorker {
     abortSignal?: AbortSignal,
     externalProgress?: ChatGptTurnProgressReader,
     completionTracker = new ChatGptCompletionTracker(),
-    generation?: { active(): boolean; progress(): void; checkFailure?(): Promise<void> },
+    generation?: ChatGptGenerationObservation,
+    recoverObservation?: ChatGptObservationRecovery,
   ): Promise<ChatGptAssistantTurnBinding> {
     // A staged message may briefly create an assistant shell and then replace it while ChatGPT
     // ingests the attached context. The ordinary 60-second missing-response verdict would cut the
@@ -3561,6 +3690,7 @@ export class ChatGptBrowserWorker {
     );
     const responseDomCache: ChatGptResponseDomCache = {};
     let responseTurn = initialResponseTurn;
+    let recoveryAttempts = 0;
     for (;;) {
       if (page.isClosed()) throw chatGptBrowserTabClosedError();
       if (abortSignal?.aborted) {
@@ -3577,21 +3707,35 @@ export class ChatGptBrowserWorker {
       // remains valid even though the answer-only locator no longer matches.
       await throwIfChatGptTerminalErrorAlert(page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
       await throwIfChatGptDeliveryTimeoutAlert(page, page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
-      let snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
-      if (!snapshot.responsePresent && await responseTurn.locator.count() !== 1) {
-        const rebound = await this.reconcileAssistantTurnBinding(
-          page,
-          submissionBaseline,
-          responseTurn,
-          abortSignal,
-        );
-        if (rebound.identity !== responseTurn.identity) {
-          responseTurn = rebound;
-          responseDomCache.key = undefined;
-          responseDomCache.snapshot = undefined;
-          snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
+      let snapshot: ChatGptResponseDomSnapshot;
+      try {
+        snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
+        if (!snapshot.responsePresent) {
+          const rebound = await withChatGptBrowserObservationTimeout(this.reconcileAssistantTurnBinding(
+            page, submissionBaseline, responseTurn, abortSignal,
+          ));
+          if (rebound.identity !== responseTurn.identity || await withChatGptBrowserObservationTimeout(rebound.locator.count()) === 1) {
+            responseTurn = rebound;
+            responseDomCache.key = undefined;
+            responseDomCache.snapshot = undefined;
+            snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
+          }
         }
+      } catch (error) {
+        if (!(error instanceof ChatGptBrowserObservationTimeoutError) || !recoverObservation) throw error;
+        recoveryAttempts += 1;
+        if (recoveryAttempts > MAX_CHATGPT_BROWSER_PAGE_REBINDS) {
+          throw chatGptResponseIncompleteError("ChatGPT multipart acknowledgement DOM remained unresponsive after same-page rebinds");
+        }
+        const recovered = await recoverObservation(recoveryAttempts, error, submissionBaseline, abortSignal);
+        page = recovered.page;
+        submissionBaseline = recovered.baseline;
+        responseTurn = { ...responseTurn, locator: page.locator(chatGptAssistantTurnSelector(responseTurn.identity)) };
+        responseDomCache.key = undefined;
+        responseDomCache.snapshot = undefined;
+        continue;
       }
+      recoveryAttempts = 0;
       if (snapshot.stoppedThinkingVisible) throw chatGptStoppedThinkingError();
       const externalProgressSnapshot = externalProgress?.snapshot();
       if (externalProgress
@@ -3627,7 +3771,15 @@ export class ChatGptBrowserWorker {
         responseStreamActive,
         activityText: JSON.stringify(snapshot.traceBlocks),
       });
-      if (domError) throw chatGptResponseIncompleteError(domError);
+      if (domError) {
+        const recovered = await generation?.recoverMissing?.(page, submissionBaseline, deadline, abortSignal);
+        if (!recovered) throw chatGptResponseIncompleteError(domError);
+        responseTurn = recovered;
+        responseDomCache.key = undefined;
+        responseDomCache.snapshot = undefined;
+        domHealthTracker.suspendForProgress();
+        continue;
+      }
       if (completionTracker.update({
         responsePresent: snapshot.responsePresent,
         running,
@@ -4597,7 +4749,24 @@ export class ChatGptBrowserWorker {
       stoppedThinkingLabels: [...CHATGPT_STOPPED_THINKING_LABELS],
       knownKey: cache?.key,
       attributeFilter: [...CHATGPT_DOM_REVISION_ATTRIBUTES],
-    }, { timeout: 2_000 }).catch(() => undefined);
+    }, { timeout: 2_000 }).catch(async (error: unknown) => {
+      if (responseTurn.page().isClosed()) throw chatGptBrowserTabClosedError();
+      const count = await withChatGptBrowserObservationTimeout(responseTurn.count());
+      if (count === 0) {
+        // A detached response is absent, and its cached projection is no longer authoritative.
+        if (cache) {
+          cache.key = undefined;
+          cache.snapshot = undefined;
+        }
+        return undefined;
+      }
+      if (count > 1) throw new Error(`ChatGPT exposed ${count} DOM nodes for the bound assistant turn`);
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new ChatGptBrowserObservationTimeoutError(2_000);
+      }
+      // An evaluation failure with a matching node is an observation fault, not DOM absence.
+      throw error;
+    });
     if (observed?.extractionError) throw new Error(observed.extractionError);
     if (!observed) {
       if (responseTurn.page().isClosed()) {
@@ -4835,7 +5004,7 @@ export class ChatGptBrowserWorker {
     const submissionRejection = new ChatGptSubmissionRejectionObserver(error => rejectionAbort.abort(error));
     const streamDiagnostics = new ChatGptStreamDiagnostics(state => {
       console.info(`[chatgpt-web] stream_lifecycle ${JSON.stringify({ traceId: turn.traceId, ...state })}`);
-    });
+    }, () => submissionRejection.observeStreamSizeRejection());
     let lastGenerationProgress = 0;
     const generation = {
       active: () => submissionRejection.hasActiveResponse(),
@@ -4849,7 +5018,13 @@ export class ChatGptBrowserWorker {
         lastGenerationProgress = now;
         turn.onGenerationProgress?.();
       },
-    };
+      recoverMissing: (page, baseline, deadline, signal) => this.recoverCompletedResponse(
+        page, baseline, deadline, signal,
+        () => submissionRejection.hasActiveResponse(),
+        () => streamDiagnostics.takeCompletedFinal(),
+        turn.externalProgress,
+      ),
+    } satisfies ChatGptGenerationObservation;
     turn = { ...turn, abortSignal: originalAbortSignal
       ? AbortSignal.any([originalAbortSignal, rejectionAbort.signal])
       : rejectionAbort.signal };
@@ -5176,6 +5351,13 @@ export class ChatGptBrowserWorker {
                 turn.externalProgress,
                 undefined,
                 generation,
+                launcherObservationRecovery
+                  ? async (...args) => {
+                    const recovered = await recoverAssistantObservation(...args);
+                    stageBaseline = recovered.baseline;
+                    return recovered;
+                  }
+                  : undefined,
               );
             },
             chatGptSuspensionClock,
@@ -5421,9 +5603,10 @@ export class ChatGptBrowserWorker {
 
         await throwIfChatGptToolApprovalRequired(page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
 
-        let snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
-        if (!snapshot.responsePresent) {
-          try {
+        let snapshot: ChatGptResponseDomSnapshot;
+        try {
+          snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
+          if (!snapshot.responsePresent) {
             const rebound = await withChatGptBrowserObservationTimeout(
               this.reconcileAssistantTurnBinding(
                 page,
@@ -5432,13 +5615,14 @@ export class ChatGptBrowserWorker {
                 turn.abortSignal,
               ),
             );
-            if (rebound.identity !== responseTurn.identity) {
+            if (rebound.identity !== responseTurn.identity || await withChatGptBrowserObservationTimeout(rebound.locator.count()) === 1) {
               responseTurn = rebound;
               responseDomCache.key = undefined;
               responseDomCache.snapshot = undefined;
               snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
             }
-          } catch (error) {
+          }
+        } catch (error) {
             if (!(error instanceof ChatGptBrowserObservationTimeoutError) || !launcherSurfaceId) throw error;
             consecutiveObservationRebinds += 1;
             if (consecutiveObservationRebinds > MAX_CHATGPT_BROWSER_PAGE_REBINDS) {
@@ -5462,7 +5646,6 @@ export class ChatGptBrowserWorker {
             responseDomCache.snapshot = undefined;
             await diagnostics.capture(page, "response-page-rebound");
             continue;
-          }
         }
         if (snapshot.stoppedThinkingVisible) throw chatGptStoppedThinkingError();
         if (snapshot.responsePresent) consecutiveObservationRebinds = 0;
@@ -5526,7 +5709,16 @@ export class ChatGptBrowserWorker {
             responseStreamActive,
             activityText: JSON.stringify(snapshot.traceBlocks),
           });
-          if (domError) throw chatGptResponseIncompleteError(domError);
+          if (domError) {
+            const recovered = await generation.recoverMissing?.(page, submissionBaseline, deadline, turn.abortSignal);
+            if (!recovered) throw chatGptResponseIncompleteError(domError);
+            responseTurn = recovered;
+            responseDomCache.key = undefined;
+            responseDomCache.snapshot = undefined;
+            domHealthTracker.suspendForProgress();
+            await diagnostics.capture(page, "response-conversation-restored");
+            continue;
+          }
           const completionReady = completionTracker.update({
             responsePresent: snapshot.responsePresent,
             running,
@@ -5605,7 +5797,16 @@ export class ChatGptBrowserWorker {
             externalProgressLive,
             responseStreamActive,
           });
-          if (domError) throw chatGptResponseIncompleteError(domError);
+          if (domError) {
+            const recovered = await generation.recoverMissing?.(page, submissionBaseline, deadline, turn.abortSignal);
+            if (!recovered) throw chatGptResponseIncompleteError(domError);
+            responseTurn = recovered;
+            responseDomCache.key = undefined;
+            responseDomCache.snapshot = undefined;
+            domHealthTracker.suspendForProgress();
+            await diagnostics.capture(page, "response-conversation-restored");
+            continue;
+          }
         }
         await new Promise(resolveSleep => setTimeout(resolveSleep, 250));
        } catch (error) {
