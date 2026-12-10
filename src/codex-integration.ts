@@ -351,6 +351,28 @@ export function installCodexIntegration(
   return journal;
 }
 
+function isRestoredCurrentRoute(text: string, journal: CodexIntegrationJournal): boolean {
+  // A config rewrite can put every managed setting back at its previous value while
+  // leaving the journal active. Other edits still need the existing conflict checks.
+  try {
+    verifyRestoredRoute(text, journal);
+    assertBuiltinModelProvider(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function currentRouteIsActive(text: string, journal: CodexIntegrationJournal): boolean {
+  try {
+    verifyInstalledRoute(text, journal);
+    return true;
+  } catch (error) {
+    if (isRestoredCurrentRoute(text, journal)) return false;
+    throw error;
+  }
+}
+
 export function deactivateCodexIntegration(options: { forRuntimeRecovery?: boolean } = {}): SetCodexIntegrationActiveResult {
   const existing = readJournal();
   if (!existing) return { changed: false, active: false };
@@ -369,7 +391,9 @@ export function deactivateCodexIntegration(options: { forRuntimeRecovery?: boole
     }
     return { changed: false, active: false };
   }
-  const restored = restoreManagedRoute(current, existing);
+  const alreadyRestored = existing.version === 10 && !options.forRuntimeRecovery
+    && isRestoredCurrentRoute(current, existing);
+  const restored = alreadyRestored ? current : restoreManagedRoute(current, existing);
   const disconnected:
     | CodexIntegrationJournal
     | LegacyCodexIntegrationJournalV9
@@ -396,12 +420,11 @@ export function activateCodexIntegration(options: { recoveryOnly?: boolean } = {
   assertJournalTargetsConfig(existing, getCodexConfigPath());
   if (!existsSync(existing.configPath)) throw new Error(`Codex config is missing: ${existing.configPath}`);
   const current = readFileSync(existing.configPath, "utf8");
-  if (existing.version === 10 && existing.active) {
-    verifyInstalledRoute(current, existing);
-    return { changed: false, active: true };
-  }
   let baseline: string;
-  if ((existing.version === 4 || existing.version === 5 || existing.version === 6 || existing.version === 7 || existing.version === 8 || existing.version === 9 || existing.version === 10) && !existing.active) {
+  if (existing.version === 10 && existing.active) {
+    if (currentRouteIsActive(current, existing)) return { changed: false, active: true };
+    baseline = current;
+  } else if ((existing.version === 4 || existing.version === 5 || existing.version === 6 || existing.version === 7 || existing.version === 8 || existing.version === 9 || existing.version === 10) && !existing.active) {
     verifyRestoredRoute(current, existing);
     if (options.recoveryOnly && !existing.reconnectOnStartup) return { changed: false, active: false };
     baseline = current;
@@ -469,6 +492,8 @@ export function uninstallCodexIntegration(): UninstallCodexIntegrationResult {
   } else if ((journal.version === 4 || journal.version === 5 || journal.version === 6 || journal.version === 7 || journal.version === 8 || journal.version === 9 || journal.version === 10) && !journal.active) {
     verifyRestoredRoute(current, journal);
     restored = current;
+  } else if (journal.version === 10 && isRestoredCurrentRoute(current, journal)) {
+    restored = current;
   } else {
     restored = restoreManagedRoute(current, journal);
   }
@@ -506,11 +531,14 @@ export function inspectCodexIntegration(): {
   active: boolean;
   configPath: string;
   routeUrl?: string;
+  reconnectOnStartup?: boolean;
   journal?: AnyCodexIntegrationJournal;
   errors: string[];
 } {
   const journal = readJournal();
   const errors: string[] = [];
+  let active = journal ? journal.version === 2 || managedJournalIsActive(journal) : false;
+  let reconnectOnStartup = Boolean(journal && "reconnectOnStartup" in journal && journal.reconnectOnStartup);
   if (journal) {
     try {
       assertJournalTargetsConfig(journal, getCodexConfigPath());
@@ -518,7 +546,11 @@ export function inspectCodexIntegration(): {
       if ((journal.version === 4 || journal.version === 5 || journal.version === 6 || journal.version === 7 || journal.version === 8 || journal.version === 9 || journal.version === 10) && !journal.active) {
         verifyRestoredRoute(text, journal);
       }
-      else if (journal.version === 3 || journal.version === 4 || journal.version === 5 || journal.version === 6 || journal.version === 7 || journal.version === 8 || journal.version === 9 || journal.version === 10) {
+      else if (journal.version === 10) {
+        active = currentRouteIsActive(text, journal);
+        reconnectOnStartup = !active;
+      }
+      else if (journal.version !== 2) {
         verifyInstalledRoute(text, journal);
       }
       else {
@@ -536,9 +568,8 @@ export function inspectCodexIntegration(): {
   }
   return {
     installed: Boolean(journal),
-    active: journal?.version === 4 || journal?.version === 5 || journal?.version === 6 || journal?.version === 7 || journal?.version === 8 || journal?.version === 9 || journal?.version === 10
-      ? journal.active
-      : Boolean(journal),
+    active,
+    ...(reconnectOnStartup ? { reconnectOnStartup: true } : {}),
     configPath: getCodexConfigPath(),
     ...(journal?.version === 3 || journal?.version === 4 || journal?.version === 5 || journal?.version === 6 || journal?.version === 7 || journal?.version === 8 || journal?.version === 9 || journal?.version === 10
       ? { routeUrl: journal.installed.openai_base_url }

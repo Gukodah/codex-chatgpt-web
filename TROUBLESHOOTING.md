@@ -82,6 +82,11 @@ port reservations based only on the EACCES message.
 
 ## `openai_base_url changed after setup` or a model is "not supported"
 
+If Codex's managed settings revert to their pre-install values while Web GPT is connected,
+the launcher restores the route when it next starts with the runtime ready. You can also run
+`codex-chatgpt-web route connect` and fully restart Codex. An explicit disconnect stays in effect
+across launcher restarts.
+
 The launcher deliberately refuses to overwrite a route changed by another tool. Only one program
 can own Codex's `openai_base_url` at a time. Wrappers and routers such as OpenCodex, Headroom,
 OmniRoute, Codex++, CC Switch, or a manually configured provider may replace the Codex Web GPT route
