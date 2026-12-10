@@ -62,6 +62,33 @@ afterEach(() => {
 });
 
 describe("reversible native Codex route integration", () => {
+  test("startup recovery reconnects when the config reverts to its pre-install route", () => {
+    const { codexHome } = fixture();
+    const configPath = join(codexHome, "config.toml");
+    const original = 'model = "gpt-6.2-sol"\n\n[features]\ngoals = true\n';
+    const rewritten = original.replace("gpt-6.2-sol", "chatgpt-web/gpt-6.2-sol");
+    writeFileSync(configPath, original);
+    const installed = installCodexIntegration(compatibilityV1Config("full"));
+    writeFileSync(configPath, rewritten);
+    writeFileSync(getCodexModelsCachePath(), "{}");
+
+    expect(inspectCodexIntegration()).toMatchObject({
+      installed: true, active: false, reconnectOnStartup: true, errors: [],
+    });
+    expect(activateCodexIntegration({ recoveryOnly: true })).toEqual({ changed: true, active: true });
+    expect(inspectCodexIntegration()).toMatchObject({ active: true, errors: [] });
+    expect(readFileSync(configPath, "utf8")).toContain(`openai_base_url = "${installed.installed.openai_base_url}"`);
+    expect(readFileSync(configPath, "utf8")).toContain('model = "chatgpt-web/gpt-6.2-sol"');
+    expect(existsSync(getCodexModelsCachePath())).toBeFalse();
+    writeFileSync(configPath, rewritten);
+    expect(deactivateCodexIntegration()).toEqual({ changed: true, active: false });
+    expect(inspectCodexIntegration().reconnectOnStartup).toBeUndefined();
+    expect(activateCodexIntegration({ recoveryOnly: true })).toEqual({ changed: false, active: false });
+    expect(activateCodexIntegration()).toEqual({ changed: true, active: true });
+    expect(uninstallCodexIntegration()).toEqual({ changed: true });
+    expect(readFileSync(configPath, "utf8")).toBe(rewritten);
+  });
+
   test("route install, update, switching and removal preserve a symlinked shared Codex config", () => {
     const { root, codexHome } = fixture();
     const shared = join(root, "shared");
