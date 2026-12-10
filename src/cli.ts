@@ -407,8 +407,7 @@ async function routeCommand(args: string[]): Promise<void> {
         return {
           installed: status.installed,
           active: status.active,
-          ...(status.journal && "reconnectOnStartup" in status.journal && status.journal.reconnectOnStartup
-            ? { reconnectOnStartup: true } : {}),
+          ...(status.reconnectOnStartup ? { reconnectOnStartup: true } : {}),
           ...(status.routeUrl ? { routeUrl: status.routeUrl } : {}),
           errors: status.errors,
         };
