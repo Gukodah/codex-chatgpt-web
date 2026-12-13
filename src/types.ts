@@ -5,6 +5,8 @@ export interface CodexParsedRequest {
   stream: boolean;
   options: CodexRequestOptions;
   _rawBody?: unknown;
+  /** Validated catalog route before multiple Web models collapse to one adapter backend. */
+  _chatgptRouteSlug?: string;
   /** Set only by the trusted Web route, never parsed from caller-supplied model metadata. */
   _chatgptModelFamily?: "5.6" | "6" | "6.2";
   /** Number of leading raw input items restored from local previous_response_id state. */

@@ -438,6 +438,48 @@ for (const format of ["v1", "v2"] as const) test(`${format} native continuation 
   expect(starts).toBe(2);
 });
 
+test("Sol resumes the exact active goal when native reasoning effort changes after streaming compaction", async () => {
+  const config = { ...defaultConfig("full"), extraHighAvailable: true };
+  const model = "chatgpt-web/gpt-6.2-sol";
+  const metadata = { thread_id: "thread_sol_effort", turn_id: "turn_goal", turn_trigger: "goal" };
+  const human = { type: "message", role: "user", id: "msg_original",
+    content: [{ type: "input_text", text: "/goal Finish the tests" }],
+    internal_chat_message_metadata_passthrough: { turn_id: "turn_original", content_item_kinds: ["user.text"] } };
+  const goal = { type: "message", role: "user", id: "msg_goal",
+    content: [{ type: "input_text", text: '<codex_internal_context source="goal">Continue testing.</codex_internal_context>' }],
+    internal_chat_message_metadata_passthrough: { turn_id: metadata.turn_id, content_item_kinds: ["goal.internal_context"] } };
+  const request = (input: unknown[], effort: string, slug = model, stream = false) => new Request("http://127.0.0.1/v1/responses", {
+    method: "POST", body: JSON.stringify({ model: slug, stream, reasoning: { effort }, input,
+      client_metadata: { "x-codex-turn-metadata": JSON.stringify(metadata) } }),
+  });
+  const compact = await responseRequest(request([human, goal, { type: "compaction_trigger" }], "medium", model, true),
+    config, compactionAdapterFactory());
+  const completed = (await compact.text()).split("\n").find(line => line.startsWith('data: {"type":"response.completed"'));
+  const [checkpoint] = JSON.parse(completed!.slice(6)).response.output;
+  const installed = [human, checkpoint];
+  const resumed: CodexParsedRequest[] = [];
+  const resume = (input: unknown[], effort: string, slug = model) =>
+    responseRequest(request(input, effort, slug), config, () => ({
+      name: "sol-goal-continuation", async runTurn(parsed, _incoming, emit) {
+        resumed.push(parsed);
+        emit({ type: "text_delta", text: "Continued" });
+        emit({ type: "done", stopReason: "stop", endTurn: true });
+      },
+    }));
+  for (const effort of ["high", "xhigh", "medium"]) {
+    expect((await resume(installed, effort)).status).toBe(200);
+    expect(extractChatGptTurnUserRevision(resumed.at(-1)!)).toEqual(goal.content);
+    expect(resumed.at(-1)!.options.reasoning).toBe(effort);
+  }
+  expect(new Set(resumed.map(chatGptTurnExecutionKey)).size).toBe(3);
+  // The adapter backend is shared by multiple families and routes.
+  expect((await resume(installed, "medium", "chatgpt-web/gpt-6-sol")).status).toBe(400);
+  expect((await resume(installed, "low", "chatgpt-web/gpt-6.2-sol-instant")).status).toBe(400);
+  expect((await resume([{ ...human, content: "Rewritten" }, checkpoint], "high")).status).toBe(400);
+  expect((await resume([human, { ...checkpoint, encrypted_content: encodeCompactionSummary("Changed") }], "high")).status).toBe(400);
+  expect(resumed).toHaveLength(3);
+});
+
 for (const format of ["v1", "v2"] as const) test(`${format} goal compaction preserves the current goal past a standalone AGENTS preamble`, async () => {
   const config = defaultConfig("full");
   const metadata = { thread_id: `thread_goal_compaction_${format}`, turn_id: "turn_goal_continuation" };
