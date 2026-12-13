@@ -21,7 +21,13 @@ const MAX_CHECKPOINTS = 256;
 
 function scope(parsed: CodexParsedRequest, identity: ChatGptTurnIdentity): string | undefined {
   if (!identity.threadId || !identity.turnId) return undefined;
-  return JSON.stringify([identity.threadId, identity.turnId, parsed.modelId, parsed.options.reasoning]);
+  // Codex can compact and resume at different efforts on the same catalog route.
+  // Effort still partitions browser executions. Only the completed handoff follows
+  // the validated route, which also distinguishes families sharing a backend.
+  const modelScope = parsed._chatgptRouteSlug
+    ? { route: parsed._chatgptRouteSlug }
+    : { effort: parsed.options.reasoning };
+  return JSON.stringify([identity.threadId, identity.turnId, parsed.modelId, modelScope]);
 }
 
 function digest(value: unknown): string {
