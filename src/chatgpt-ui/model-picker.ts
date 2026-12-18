@@ -37,7 +37,8 @@ const NAMED_GPT6_ROWS = { sol: /^GPT[-\s]?6\s+Sol$/i, astra: /^GPT[-\s]?6\s+Astr
 // 2026-11-23: Chat tab exposes "Latest" (6.2 Sol + 6 Pro) alongside an explicit "6" row.
 // Prefer explicit version rows before falling back to Latest so Latest and 6 never collide.
 const EXPLICIT_GPT6_ROW = /^(?:GPT[-\s]?)?6(?:\s+Astra)?(?:\s+Pro)?$/i;
-const EXPLICIT_GPT62_ROW = /^(?:GPT[-\s]?)?6\.2(?:\s+Sol)?$/i;
+const NAMED_GPT62_SOL_ROW = /^(?:GPT[-\s]?)?6\.2\s+Sol$/i;
+const EXPLICIT_GPT62_ROW = /^(?:GPT[-\s]?)?6\.2$/i;
 // 2026-10-08 (388fca5), localized in 6.1.13: one row controls the latest family.
 // A match here is only a UI target. The caller still verifies version/name/effort.
 const LATEST_ROW = /^(?:Latest|最新|최신)$/i;
@@ -65,10 +66,15 @@ export async function chatGptModelOption(menu: Locator, requested: {
   version: "5.6" | "6" | "6.2"; name: "sol" | "astra";
 }): Promise<Locator> {
   if (requested.version === "6.2") {
+    // In the seven-row picker GPT-6.2 Sol starts at Light. Only 6.2 has Instant.
     const explicit = menu.getByRole("menuitemradio", {
       name: EXPLICIT_GPT62_ROW, exact: true, includeHidden: true,
     });
     if (await explicit.count() > 0) return explicit;
+    const sol = menu.getByRole("menuitemradio", {
+      name: NAMED_GPT62_SOL_ROW, exact: true, includeHidden: true,
+    });
+    if (await sol.count() > 0) return sol;
     return menu.getByRole("menuitemradio", {
       name: LATEST_ROW, exact: true, includeHidden: true,
     });
@@ -178,7 +184,9 @@ export async function mergedSolInstantEvidence(menu: Locator): Promise<boolean |
       || rows[0]!.matches('[aria-disabled="true"], [data-disabled]')) return false;
     const row = rows[0]!.textContent?.trim();
     const normalized = row === "Default";
-    if (!normalized && row !== "GPT-6.2 Sol") return false;
+    const bare = row === "6.2";
+    const instant = bare ? "6.2 Instant" : "Instant";
+    if (!normalized && !bare && row !== "GPT-6.2 Sol") return false;
 
     const active = (selector: string) => {
       const matches = [...group.querySelectorAll(selector)].filter(node => {
@@ -196,7 +204,8 @@ export async function mergedSolInstantEvidence(menu: Locator): Promise<boolean |
     const label = active('[data-model-picker-view-toggle="true"] [data-model-selection-label]');
     if (!label || !header?.contains(label)) return false;
     if (label.getAttribute("data-model-selection-label") !== (normalized ? "gpt-6-2" : "gpt-6-2-instant")
-      || label.textContent?.trim() !== "6.2 Sol" || label.nextElementSibling?.textContent?.trim() !== "Instant") return false;
+      || label.textContent?.trim() !== (bare ? "6.2" : "6.2 Sol")
+      || label.nextElementSibling?.textContent?.trim() !== instant) return false;
 
     const item = active('[role="menuitem"][data-reasoning-slider]');
     const sliders = item?.querySelectorAll('[role="slider"]');
@@ -208,7 +217,7 @@ export async function mergedSolInstantEvidence(menu: Locator): Promise<boolean |
     const statuses = (item.getAttribute("aria-describedby") ?? "").split(/\s+/)
       .map(id => root.ownerDocument.getElementById(id))
       .filter(node => node?.getAttribute("role") === "status" && group.contains(node));
-    return statuses.length === 1 && statuses[0]!.textContent?.trim() === `Instant, 1 of ${Number(max) + 1}.`;
+    return statuses.length === 1 && statuses[0]!.textContent?.trim() === `${instant}, 1 of ${Number(max) + 1}.`;
   });
 }
 

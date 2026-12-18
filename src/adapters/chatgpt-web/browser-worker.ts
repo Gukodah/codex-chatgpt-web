@@ -2364,7 +2364,7 @@ export class ChatGptBrowserWorker {
     const retained = async () => {
       const label = (await control.innerText()).trim().replace(/\s+/g, " ");
       const matches = selection.mergedInstant
-        ? /^(?:6\.2 Sol )?Instant$/.test(label) && await control.getAttribute("data-selected-reasoning-effort") === "none"
+        ? /^(?:6\.2(?: Sol)? )?Instant$/.test(label) && await control.getAttribute("data-selected-reasoning-effort") === "none"
         : label === selection.label.replace(/\s+/g, " ");
       return matches && page.url() === selection.url && await control.getAttribute("aria-expanded") === "false"
         && await composer.isEditable();
