@@ -118,3 +118,20 @@ test("pre-send check reopens the menu when the closed button shortens to Instant
   expect(opens).toBe(2);
   expect(open).toBeFalse();
 });
+
+test("bare 6.2 requires matching Instant header, identifier and announcement", async () => {
+  const { document, verify } = mergedPicker(false);
+  document.querySelector('[role=menuitemradio][aria-checked=true]')!.textContent = "6.2";
+  const label = document.querySelector("[data-model-selection-label]")!;
+  label.textContent = "6.2";
+  label.nextElementSibling!.textContent = "6.2 Instant";
+  document.querySelector("[role=slider]")!.setAttribute("aria-valuemax", "2");
+  const status = document.querySelector("#status")!;
+  status.textContent = "6.2 Instant, 1 of 3.";
+  expect(await verify()).toBe("merged");
+  label.setAttribute("data-model-selection-label", "gpt-6.2-sol-wm");
+  await expect(verify()).rejects.toThrow("could not be selected");
+  label.setAttribute("data-model-selection-label", "gpt-6-2-instant");
+  status.textContent = "6.2 Sol Light, 1 of 5.";
+  await expect(verify()).rejects.toThrow("could not be selected");
+});
