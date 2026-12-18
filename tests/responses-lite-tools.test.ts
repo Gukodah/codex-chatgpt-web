@@ -39,7 +39,7 @@ function responsesLiteTools() {
 
 test("Responses Lite exposes native exec from the default functions namespace only", () => {
   const parsed = parseRequest({
-    model: "chatgpt-web/luna",
+    model: "chatgpt-web/gpt-6.2-sol-instant",
     input: [{ type: "additional_tools", role: "developer", tools: responsesLiteTools() }],
   });
 
@@ -55,14 +55,13 @@ test("Responses Lite exposes native exec from the default functions namespace on
 
 test("Responses Lite native exec survives a complete server request as one custom call", async () => {
   const config = defaultConfig("full");
-  config.solAvailable = false;
   config.proAvailable = false;
   const turnId = "turn_responses_lite_exec_regression";
   const response = await responseRequest(new Request("http://127.0.0.1:17841/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      model: "chatgpt-web/luna",
+      model: "chatgpt-web/gpt-6.2-sol-instant",
       stream: false,
       metadata: { turn_id: turnId, thread_id: "thread_responses_lite_exec_regression" },
       input: [{

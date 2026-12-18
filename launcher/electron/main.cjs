@@ -524,8 +524,8 @@ function smokePassedForCurrentVersion(state) {
 }
 
 function syncBrowserPreferences(stateStore, config) {
-  const biggerContextAvailable = typeof config?.solAvailable === "boolean";
-  const biggerContextEnabled = config?.experimentalBiggerContext === true;
+  const biggerContextAvailable = false;
+  const biggerContextEnabled = false;
   const composerPredictionsEnabled = config?.composerPredictionsEnabled !== false;
   const useTemporaryChats = config?.useTemporaryChats !== false;
   const enabled = config?.experimentalFreshConversationPerTurn === true;
@@ -856,7 +856,7 @@ function registerIpc({ logger, stateStore }) {
       coreSetupComplete: true,
       codexCatalogVerified: IS_DEV_PROFILE ? true : false,
       codexRestartRequired: IS_DEV_PROFILE ? false : true,
-      biggerContextAvailable: typeof runtimeHost.runtimeConfigSnapshot().config?.solAvailable === "boolean",
+      biggerContextAvailable: false,
       zeroRiskProEnabled: runtimeHost.runtimeConfigSnapshot().config?.zeroRiskProEnabled === true,
       experimentalFreshConversationPerTurn: runtimeHost.runtimeConfigSnapshot().config?.experimentalFreshConversationPerTurn === true,
       useTemporaryChats: runtimeHost.runtimeConfigSnapshot().config?.useTemporaryChats !== false,
@@ -901,7 +901,7 @@ function registerIpc({ logger, stateStore }) {
     const state = stateStore.update({
       browserInteractionMode: interactionMode,
       ...(interactionMode === "manual" ? { experimentalBiggerContext: false, experimentalSkillAttachments: false } : {}),
-      biggerContextAvailable: typeof runtimeHost.runtimeConfigSnapshot().config?.solAvailable === "boolean",
+      biggerContextAvailable: false,
       zeroRiskProEnabled: runtimeHost.runtimeConfigSnapshot().config?.zeroRiskProEnabled === true,
       experimentalFreshConversationPerTurn: runtimeHost.runtimeConfigSnapshot().config?.experimentalFreshConversationPerTurn === true,
       useTemporaryChats: runtimeHost.runtimeConfigSnapshot().config?.useTemporaryChats !== false,
@@ -947,6 +947,9 @@ function registerIpc({ logger, stateStore }) {
     };
   });
   handle("launcher:bigger-context", async (_event, enabled) => {
+    if (enabled === true) {
+      throw new Error("GPT-6.2 Sol Instant requires standard context.");
+    }
     const result = await runtimeHost.setBiggerContext(enabled === true);
     syncBrowserPreferences(stateStore, runtimeHost.runtimeConfigSnapshot().config);
     const state = stateStore.update({
@@ -1037,7 +1040,7 @@ function registerIpc({ logger, stateStore }) {
     );
     const state = stateStore.update({
       browserInteractionMode: mode,
-      biggerContextAvailable: typeof runtimeHost.runtimeConfigSnapshot().config?.solAvailable === "boolean",
+      biggerContextAvailable: false,
       experimentalFreshConversationPerTurn: runtimeHost.runtimeConfigSnapshot().config?.experimentalFreshConversationPerTurn === true,
       useTemporaryChats: runtimeHost.runtimeConfigSnapshot().config?.useTemporaryChats !== false,
       autoApproveToolCalls: runtimeHost.runtimeConfigSnapshot().config?.autoApproveToolCalls === true,
@@ -1355,7 +1358,7 @@ async function start() {
       ...(config?.mode !== "full" ? { mcpSetupComplete: false, mcpGuideStep: 0 } : {}),
       codexRestartRequired: false,
       autoStart: false,
-      experimentalBiggerContext: config?.experimentalBiggerContext === true,
+      experimentalBiggerContext: false,
       composerPredictionsEnabled: config?.composerPredictionsEnabled !== false,
       experimentalSkillAttachments: config?.experimentalSkillAttachments === true,
       experimentalFreshConversationPerTurn: config?.experimentalFreshConversationPerTurn === true,
@@ -1385,7 +1388,7 @@ async function start() {
         coreSetupComplete: true,
         codexCatalogVerified: false,
         codexRestartRequired: true,
-        experimentalBiggerContext: runtimeHost.runtimeConfigSnapshot().config?.experimentalBiggerContext === true,
+        experimentalBiggerContext: false,
         experimentalSkillAttachments: runtimeHost.runtimeConfigSnapshot().config?.experimentalSkillAttachments === true,
         experimentalFreshConversationPerTurn: runtimeHost.runtimeConfigSnapshot().config?.experimentalFreshConversationPerTurn === true,
         useTemporaryChats: runtimeHost.runtimeConfigSnapshot().config?.useTemporaryChats !== false,
@@ -1411,7 +1414,7 @@ async function start() {
     }
     const configuredRuntime = runtimeHost.runtimeConfigSnapshot();
     if (configuredRuntime.configured) {
-      const enabled = configuredRuntime.config?.experimentalBiggerContext === true;
+      const enabled = false;
       const composerPredictionsEnabled = configuredRuntime.config?.composerPredictionsEnabled !== false;
       const experimentalSkillAttachments = configuredRuntime.config?.experimentalSkillAttachments === true;
       const experimentalFreshConversationPerTurn = configuredRuntime.config?.experimentalFreshConversationPerTurn === true;
@@ -1441,7 +1444,7 @@ async function start() {
       const patch = {
         coreSetupComplete: true,
         mcpRuntimeInstalled: config.mode === "full",
-        experimentalBiggerContext: config.experimentalBiggerContext === true,
+        experimentalBiggerContext: false,
         composerPredictionsEnabled: config.composerPredictionsEnabled !== false,
         experimentalSkillAttachments: config.experimentalSkillAttachments === true,
         experimentalFreshConversationPerTurn: config.experimentalFreshConversationPerTurn === true,

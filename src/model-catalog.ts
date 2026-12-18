@@ -40,28 +40,6 @@ function modelPriority(template: JsonObject): number | undefined {
   return value;
 }
 
-function routedModelPriority(
-  template: JsonObject,
-  route: ChatGptWebModelRoute,
-  config: AppConfig,
-): number | undefined {
-  const priority = modelPriority(template);
-  if (priority === undefined
-    || config.subagentProtocol !== "compatibility-v1"
-    || ![
-      "chatgpt-web/light",
-      "chatgpt-web/gpt-5.6-sol-instant",
-      "chatgpt-web/gpt-5.6-sol",
-      "chatgpt-web/gpt-6-sol-instant",
-      "chatgpt-web/gpt-6.2-sol-instant",
-    ].includes(route.slug)) return priority;
-  if (priority === Number.MAX_SAFE_INTEGER) {
-    throw new Error("Native Codex model template priority cannot reserve the Compatibility V1 roster");
-  }
-  // Preserve the native model and the reasoning/Pro choices in Codex V1's bounded registry.
-  return priority + 1;
-}
-
 function nativeTemplateCandidate(value: unknown, requireTools: boolean): value is JsonObject {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const model = value as JsonObject;
@@ -121,7 +99,7 @@ export function buildChatGptWebModel(
     }
   }
   const multiAgentVersion = routedSubagentVersion(template, config);
-  const priority = routedModelPriority(template, route, config);
+  const priority = modelPriority(template);
   const model: JsonObject = {
     ...structuredClone(template),
     slug: route.slug,

@@ -36,6 +36,8 @@ for (const [path, needle] of expected) {
 for (const path of ["README.md", "README.zh-CN.md", "README.ja.md", "README.ko.md"]) {
   const readme = readFileSync(resolve(root, path), "utf8");
   for (const target of ["win-x64.exe", "mac-arm64.dmg", "mac-x64.dmg", "linux-x64.AppImage"]) {
+    // Windows-only releases omit other platform links. Check every published link.
+    if (target !== "win-x64.exe" && !readme.includes("-" + target)) continue;
     const download = `/releases/download/v${packageVersion}/codex-web-gpt-${packageVersion}-${target}`;
     if (!readme.includes(download)) throw new Error(`${path} download for ${target} is not synchronized to ${packageVersion}`);
   }

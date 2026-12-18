@@ -180,11 +180,11 @@ test("compacts ChatGPT Web v1 through a dedicated read-only browser summarizatio
   ]);
 });
 
-test("compacts legacy and named Pro tasks with Pro effort and preserves the selected family", async () => {
+test("compacts saved Pro tasks through GPT-6.2 Sol Instant", async () => {
   const config = defaultConfig("full");
   config.extraHighAvailable = true;
   config.proAvailable = true;
-  for (const [model, family] of [["chatgpt-web/pro", undefined], ["chatgpt-web/gpt-5.6-pro", "5.6"], ["chatgpt-web/gpt-6-pro", "6"]] as const) {
+  for (const model of ["chatgpt-web/pro", "chatgpt-web/gpt-5.6-pro", "chatgpt-web/gpt-6-pro"]) {
     const response = await compactRequest(new Request("http://127.0.0.1:17841/v1/responses/compact", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -196,8 +196,8 @@ test("compacts legacy and named Pro tasks with Pro effort and preserves the sele
       name: "pro-compaction-effort-check",
       async runTurn(parsed, _incoming, emit) {
         expect(parsed._compactionRequest).toBe(true);
-        expect(parsed.options.reasoning).toBe("max");
-        expect(parsed._chatgptModelFamily).toBe(family);
+        expect(parsed.options.reasoning).toBe("low");
+        expect(parsed._chatgptModelFamily).toBe("6.2");
         emit({ type: "text_delta", text: summary, phase: "final_answer" });
         emit({ type: "done", stopReason: "stop", endTurn: true });
       },
@@ -469,9 +469,9 @@ test("Sol resumes the exact active goal when native reasoning effort changes aft
   for (const effort of ["high", "xhigh", "medium"]) {
     expect((await resume(installed, effort)).status).toBe(200);
     expect(extractChatGptTurnUserRevision(resumed.at(-1)!)).toEqual(goal.content);
-    expect(resumed.at(-1)!.options.reasoning).toBe(effort);
+    expect(resumed.at(-1)!.options.reasoning).toBe("low");
   }
-  expect(new Set(resumed.map(chatGptTurnExecutionKey)).size).toBe(3);
+  expect(new Set(resumed.map(chatGptTurnExecutionKey)).size).toBe(1);
   // The adapter backend is shared by multiple families and routes.
   expect((await resume(installed, "medium", "chatgpt-web/gpt-6-sol")).status).toBe(400);
   expect((await resume(installed, "low", "chatgpt-web/gpt-6.2-sol-instant")).status).toBe(400);
@@ -685,93 +685,39 @@ test("rejects an unknown routed compact model instead of treating it as ChatGPT 
   expect(body.error.message).toContain("model is not enabled");
 });
 
-test("Luna rejects separate native compaction instead of opening another browser turn", async () => {
-  const config = defaultConfig("browser-only");
-  config.solAvailable = false;
-  let adapterStarted = false;
-  const response = await compactRequest(new Request("http://127.0.0.1:17841/v1/responses/compact", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "chatgpt-web/luna", input: [] }),
-  }), config, () => {
-    adapterStarted = true;
-    return {
-      name: "must-not-start",
-      async runTurn() {
-        throw new Error("Luna compaction adapter must not start");
-      },
-    };
-  });
-
-  expect(response.status).toBe(409);
-  expect(adapterStarted).toBeFalse();
-  const body = await response.json() as { error: { message: string } };
-  expect(body.error.message).toContain("rolling checkpoint");
-  expect(body.error.message).toContain("separate Codex compaction is disabled");
-});
-
-test("Luna rejects a remote-v2 compaction trigger before opening another browser turn", async () => {
-  const config = defaultConfig("browser-only");
-  config.solAvailable = false;
-  let adapterStarted = false;
-  const response = await responseRequest(new Request("http://127.0.0.1:17841/v1/responses", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      model: "chatgpt-web/luna",
-      stream: false,
-      input: [{ type: "compaction_trigger" }],
-    }),
-  }), config, () => {
-    adapterStarted = true;
-    return {
-      name: "must-not-start-v2",
-      async runTurn() {
-        throw new Error("Luna v2 compaction adapter must not start");
-      },
-    };
-  });
-
-  expect(response.status).toBe(409);
-  expect(adapterStarted).toBeFalse();
-  const body = await response.json() as { error: { message: string } };
-  expect(body.error.message).toContain("rolling checkpoint");
-});
-
-test("Luna Bigger Context accepts native v1 and v2 compaction", async () => {
-  const config = { ...defaultConfig("browser-only"), solAvailable: false, experimentalBiggerContext: true };
-  for (const v2 of [false, true]) {
-    const input = [{ type: "message", role: "user", content: [{ type: "input_text", text: "Keep the project requirements." }] }];
+test("retired Luna routes cannot start v1 or v2 compaction even with Bigger Context", async () => {
+  for (const experimentalBiggerContext of [false, true]) for (const v2 of [false, true]) {
+    const config = { ...defaultConfig("browser-only"), solAvailable: false, experimentalBiggerContext };
+    let started = false;
     const response = await (v2 ? responseRequest : compactRequest)(new Request("http://127.0.0.1/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "chatgpt-web/luna", stream: false,
-        input: v2 ? [...input, { type: "compaction_trigger" }] : input }),
-    }), config, compactionAdapterFactory());
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    if (v2) {
-      const checkpoint = body.output.find((item: { type: string }) => item.type === "compaction");
-      expect(decodeCompactionSummary(checkpoint.encrypted_content)).toBe(summary);
-    } else {
-      expect(body.output.at(-1).content[0].text).toBe(`${SUMMARY_PREFIX}\n${summary}`);
-    }
+        input: v2 ? [{ type: "compaction_trigger" }] : [] }),
+    }), config, () => {
+      started = true;
+      throw new Error("unexpected adapter");
+    });
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("not enabled");
+    expect(started).toBeFalse();
   }
 });
 
-test("rejects Pro-only routed models before opening a browser when the account has no Pro access", async () => {
-  for (const [routedModel, label] of [
-    ["chatgpt-web/extra-high", "Extra High"],
-    ["chatgpt-web/pro", "Pro"],
-  ] as const) {
+test("saved paid routes use Instant on Plus and cannot enable staged prompts", async () => {
+  for (const model of ["chatgpt-web/extra-high", "chatgpt-web/pro"]) {
     const response = await responseRequest(new Request("http://127.0.0.1:17841/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: routedModel, input: "test", stream: false }),
-    }), defaultConfig("browser-only"));
-
-    expect(response.status).toBe(400);
-    const body = await response.json() as { error: { message: string } };
-    expect(body.error.message).toContain(`${label} is not available for this account`);
+      method: "POST", body: JSON.stringify({ model, input: "test", stream: false }),
+    }), { ...defaultConfig("browser-only"), experimentalBiggerContext: true }, provider => ({
+      name: "instant-alias",
+      async runTurn(parsed, _incoming, emit) {
+        expect(provider.chatgptWeb?.experimentalBiggerContext).toBe(false);
+        expect(parsed.options.reasoning).toBe("low");
+        expect(parsed._chatgptModelFamily).toBe("6.2");
+        emit({ type: "text_delta", text: "ok" });
+        emit({ type: "done", stopReason: "stop", endTurn: true });
+      },
+    }));
+    expect(response.status).toBe(200);
   }
 });
 

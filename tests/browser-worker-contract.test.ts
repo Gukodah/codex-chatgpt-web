@@ -778,34 +778,34 @@ test("Bigger Context send activation keeps the outer stage budget instead of res
   expect(pressOptions?.signal).toBeInstanceOf(AbortSignal);
 });
 
-test.each(["low", "high"] as const)("GPT-6 Plus stages High but keeps the Instant exclusion (%s)", async reasoning => {
-  const root = mkdtempSync(join(tmpdir(), "gpt6-context-"));
-  const capabilities = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: false, proAvailable: false };
-  let released = false;
-  let browserStages = 0;
-  const prepared = { ...compileChatGptWebPrompt({
-    modelId: CHATGPT_WEB_MODEL_ID, stream: true, options: { reasoning },
-    context: { messages: [{ role: "user", content: "Keep the entire task.", timestamp: 1 }] },
-  }, capabilities, undefined, { experimentalMultipartParts: 2 }), release() { released = true; } };
-  const worker: any = ChatGptBrowserWorker.forProvider({
-    adapter: "chatgpt-web", baseUrl: `browser://${root}`, chatgptWeb: { browserDiagnosticsPath: root },
-  });
-  worker.runStage = async () => { browserStages++; throw new Error("Test reached browser acquisition"); };
-  try {
-    await expect(worker.runBrowserTurn({
-      traceId: "six_context", modelId: CHATGPT_WEB_MODEL_ID, modelFamily: "6", reasoning, capabilities,
-      prepare: async () => prepared, onTextDelta() {}, onReasoningSummary() {},
-    })).rejects.toThrow(reasoning === "low" ? "GPT-6 Instant uses standard context" : "Test reached browser acquisition");
-    expect(browserStages).toBe(reasoning === "low" ? 0 : 1);
-    expect(released).toBeTrue();
-  } finally { rmSync(root, { recursive: true, force: true }); }
+test("automatic Sol turns reject stale family and effort before browser acquisition", async () => {
+  const worker: any = ChatGptBrowserWorker.forProvider({ adapter: "chatgpt-web", baseUrl: "browser://instant-only" });
+  const capabilities = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: true, proAvailable: true };
+  for (const [modelFamily, reasoning] of [[undefined, "low"], ["6", "low"], ["5.6", "low"],
+    ["6.2", "medium"], ["6.2", "high"], ["6.2", "max"]] as const) {
+    await expect(worker.runExclusive({
+      traceId: "instant", modelId: CHATGPT_WEB_MODEL_ID, modelFamily, reasoning, capabilities,
+      prepare: async () => { throw new Error("unexpected prompt preparation"); },
+    })).rejects.toThrow("require GPT-6.2 Sol Instant");
+  }
 });
 
-test("two-part saved chats re-prove unchanged effort after the first message creates the conversation URL", async () => {
+test("stale Luna turns cannot bypass the automatic model guard", async () => {
+  const worker: any = ChatGptBrowserWorker.forProvider({ adapter: "chatgpt-web", baseUrl: "browser://instant-only" });
+  for (const reasoning of ["low", "medium"]) {
+    await expect(worker.runExclusive({
+      traceId: "retired", modelId: "gpt-5.6-luna", reasoning,
+      capabilities: { localToolsEnabled: false, solAvailable: false, extraHighAvailable: false, proAvailable: false },
+      prepare: async () => { throw new Error("unexpected prompt preparation"); },
+    })).rejects.toThrow("require GPT-6.2 Sol Instant");
+  }
+});
+
+test("two-part saved Luna chats re-prove unchanged effort after the first message creates the conversation URL", async () => {
   const root = mkdtempSync(join(tmpdir(), "saved-chat-multipart-"));
-  const capabilities = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: false, proAvailable: false };
+  const capabilities = { localToolsEnabled: false, solAvailable: false, extraHighAvailable: false, proAvailable: false };
   const prepared = { ...compileChatGptWebPrompt({
-    modelId: CHATGPT_WEB_MODEL_ID, stream: true, options: { reasoning: "low" },
+    modelId: "gpt-5.6-luna", stream: true, options: { reasoning: "low" },
     context: { systemPrompt: ["Keep literal paths."], messages: [
       { role: "user", content: "Read the first file.", timestamp: 1 },
       { role: "user", content: "Compare it with the second file.", timestamp: 2 },
@@ -833,7 +833,7 @@ test("two-part saved chats re-prove unchanged effort after the first message cre
     activeComposer: async () => composer,
     selectModelAndEffort: async () => {
       selections.push(url);
-      return { ...resolveChatGptWebMultipartStagingMode(CHATGPT_WEB_MODEL_ID, capabilities, 100, 100),
+      return { ...resolveChatGptWebMultipartStagingMode("gpt-5.6-luna", capabilities, 100, 100),
         selection: { url, label: "Instant" } };
     },
     captureSubmissionBaseline: async () => ({}),
@@ -850,7 +850,7 @@ test("two-part saved chats re-prove unchanged effort after the first message cre
   });
   try {
     await expect(worker.runBrowserTurn({
-      traceId: "saved_multipart", modelId: CHATGPT_WEB_MODEL_ID, reasoning: "low", capabilities,
+      traceId: "saved_multipart", modelId: "gpt-5.6-luna", reasoning: "low", capabilities,
       prepare: async () => prepared, onTextDelta() {}, onReasoningSummary() {},
     }, undefined, page)).rejects.toBe(finished);
     expect(sends).toBe(2);
@@ -3766,7 +3766,7 @@ test("GPT-6 staged input enforces its measured account and effort ceiling before
   }
   expect(() => assertChatGptWebMultipartInputWithinLimits(
     100_000, 40_000, "gpt-5.6-sol", "low", pro, 200_000, 6, undefined, "6",
-  )).toThrow("GPT-6 Instant uses standard context");
+  )).toThrow("GPT-6.2 Sol Instant uses standard context");
   expect(() => assertChatGptWebMultipartInputWithinLimits(
     333_578, 60_000, "gpt-5.6-sol", "high", pro, 250_000, 6, undefined, "5.6",
   )).not.toThrow();

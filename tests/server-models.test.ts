@@ -103,7 +103,7 @@ test("proxies official /models auth and query, then appends grouped and legacy W
   }
 });
 
-test("Luna-only account exposes no paid ChatGPT Web routes", async () => {
+test("Luna-only account exposes no automatic ChatGPT Web routes", async () => {
   const config = defaultConfig("browser-only");
   config.solAvailable = false;
   const response = await modelsRequest(
@@ -124,7 +124,7 @@ test("Luna-only account exposes no paid ChatGPT Web routes", async () => {
   );
   const body = await response.json() as { models: Array<{ slug: string }> };
   expect(body.models.filter(model => model.slug.startsWith("chatgpt-web/")).map(model => model.slug))
-    .toEqual(["chatgpt-web/gpt-5.6-luna", "chatgpt-web/luna", "chatgpt-web/think"]);
+    .toEqual([]);
 });
 
 test("Zero Risk returns one generic Web row without using scanned capabilities", async () => {
@@ -197,7 +197,7 @@ test("ChatGPT-only native catalog rows do not turn model discovery into a 502", 
   const body = await response.json() as { models: Array<{ slug: string; supported_in_api?: boolean }> };
   expect(body.models[0]).toMatchObject({ slug: "gpt-chatgpt-only", supported_in_api: false });
   expect(body.models.filter(model => model.slug.startsWith("chatgpt-web/")))
-    .toHaveLength(9);
+    .toHaveLength(13);
   expect(body.models.filter(model => model.slug.startsWith("chatgpt-web/"))
     .every(model => model.supported_in_api === true)).toBe(true);
 });

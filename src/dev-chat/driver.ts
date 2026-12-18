@@ -8,6 +8,7 @@ import { RemoteTurnBroker, type TurnBrokerOwner } from "../adapters/chatgpt-web/
 import {
   CHATGPT_LUNA_BROWSER_INPUT_TOKEN_BUDGET,
   CHATGPT_WEB_LUNA_BACKEND_MODEL,
+  CHATGPT_WEB_SOL_INSTANT,
   requireChatGptWebModelRoute,
   resolveChatGptWebContextLimits,
 } from "../chatgpt-web-models";
@@ -355,11 +356,7 @@ function usageOf(response: ResponsesEnvelope): DevChatUsage {
 
 export function defaultDevChatModel(config: AppConfig): DevChatModel {
   if (config.browserInteractionMode === "manual") return "chatgpt-web/zero-risk";
-  return config.solAvailable ? "chatgpt-web/gpt-5.6-sol-instant" : "chatgpt-web/gpt-5.6-luna";
-}
-
-function isLunaDevChatModel(model: DevChatModel): boolean {
-  return model === "chatgpt-web/gpt-5.6-luna" || model === "chatgpt-web/luna" || model === "chatgpt-web/think";
+  return CHATGPT_WEB_SOL_INSTANT.slug;
 }
 
 export function prepareWorkingTreeBrowserHelper(): string | undefined {
@@ -400,9 +397,6 @@ export function createLauncherDevAdapter(
       experimentalSkillAttachments: config.experimentalSkillAttachments,
       experimentalFreshConversationPerTurn: config.experimentalFreshConversationPerTurn,
       useTemporaryChats: config.useTemporaryChats,
-      ...(config.experimentalBiggerContext
-        ? { experimentalBiggerContext: true }
-        : {}),
     },
   }, { broker });
   return { broker, adapterFactory };
@@ -489,7 +483,7 @@ export class DevChatDriver {
     let workingInput = [...state.input, ...currentTurnItems(this.cwd, turnId, prompt)];
     let context = this.statusForInput(state, turnId, workingInput);
 
-    if (this.shouldAutoCompact(state, context) && state.input.length > 0) {
+    if (this.shouldAutoCompact(context) && state.input.length > 0) {
       state.input = await this.compactInput(state, state.input, "automatic", emit);
       state.compactions += 1;
       compactions += 1;
@@ -497,7 +491,7 @@ export class DevChatDriver {
       workingInput = [...state.input, ...currentTurnItems(this.cwd, turnId, prompt)];
       context = this.statusForInput(state, turnId, workingInput);
     }
-    if (this.shouldAutoCompact(state, context)) {
+    if (this.shouldAutoCompact(context)) {
       throw new Error(
         `DEV turn still requires ${context.inputTokens.toLocaleString("en-US")} tokens after compaction; `
         + `the selected mode compacts at ${context.autoCompactTokenLimit.toLocaleString("en-US")}`,
@@ -555,7 +549,7 @@ export class DevChatDriver {
       }
 
       context = this.statusForInput(state, turnId, workingInput);
-      if (this.shouldAutoCompact(state, context)) {
+      if (this.shouldAutoCompact(context)) {
         workingInput = await this.compactInput(state, workingInput, "automatic", emit);
         pendingCompactions += 1;
         compactions += 1;
@@ -568,9 +562,8 @@ export class DevChatDriver {
     await closeChatGptBrowserWorkers();
   }
 
-  private shouldAutoCompact(state: DevChatState, context: DevContextStatus): boolean {
-    return (!isLunaDevChatModel(state.model) || this.config.experimentalBiggerContext === true)
-      && context.inputTokens >= context.autoCompactTokenLimit;
+  private shouldAutoCompact(context: DevContextStatus): boolean {
+    return context.inputTokens >= context.autoCompactTokenLimit;
   }
 
   private statusForInput(state: DevChatState, turnId: string, input: unknown[]): DevContextStatus {
@@ -614,9 +607,6 @@ export class DevChatDriver {
     reason: "automatic" | "manual",
     emit: (event: DevChatEvent) => void,
   ): Promise<unknown[]> {
-    if (isLunaDevChatModel(state.model) && !this.config.experimentalBiggerContext) {
-      throw new Error("ChatGPT Web Luna uses its production rolling checkpoint and does not support a separate compact command");
-    }
     const compactTurnId = id("dev_compact_turn");
     emit({ type: "compaction_start", reason, inputItems: input.length });
     const response = await compactRequest(new Request("http://codex-web-gpt.dev/v1/responses/compact", {

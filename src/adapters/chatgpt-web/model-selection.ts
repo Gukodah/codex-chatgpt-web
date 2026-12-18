@@ -3,6 +3,7 @@ import {
   chatGptModelOption,
   chatGptLockedEffortPanel,
   expandChatGptOlderModelRows,
+  mergedSolInstantEvidence,
   openChatGptModelRows,
   parseChatGptEffortSliderState,
   parseChatGptModelAnnouncement,
@@ -87,6 +88,10 @@ export function chatGptModelFamilyMatches(
   // 5.6 at lower efforts; that is not proof of an explicitly requested GPT-6 turn.
   const expectedName = family === "6" && effort === "max" ? "astra" : "sol";
   const expectedMode = { low: "instant", medium: "medium", high: "high", xhigh: "extra high", max: "pro" }[effort];
+  // A stand-alone slider status is not sufficient evidence of family, but a
+  // contradictory effort must veto a stale "6.2 Sol Instant" header.
+  if (family === "6.2" && effort === "low"
+    && descriptions.some(text => /^(?:light|medium|high|extra high|max|ultra|pro)(?:\p{P}|$)/iu.test(text.trim()))) return false;
   const states = descriptions.flatMap(text => {
     const state = parseChatGptModelAnnouncement(text);
     return state ? [state] : [];
@@ -129,17 +134,28 @@ export async function assertChatGptModelFamily(
   effort: ChatGptWebAdapterEffort,
   effortIndex: number,
   settleMs = 0,
-): Promise<void> {
+): Promise<"merged" | "classic"> {
   const deadline = Date.now() + settleMs;
   do {
+    if (family === "6.2" && effort === "low" && effortIndex === 0) {
+      const merged = await mergedSolInstantEvidence(menu.menu);
+      if (merged === true) return "merged";
+      if (merged === false) {
+        if (Date.now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        continue;
+      }
+    }
     const option = await familyOption(menu, family, effort);
     const checked = await option.count() === 1 && await option.getAttribute("aria-checked") === "true";
     const state = parseChatGptEffortSliderState(
       await menu.slider.getAttribute("aria-valuemin"), await menu.slider.getAttribute("aria-valuemax"),
       await menu.slider.getAttribute("aria-valuenow"),
     );
-    const descriptions = await readChatGptModelAnnouncements(menu.slider);
-    if (checked && state && state.value === state.min + effortIndex && chatGptModelFamilyMatches(descriptions, family, effort)) return;
+    const descriptions = await readChatGptModelAnnouncements(
+      menu.slider, family === "6.2" && effort === "low" ? "gpt-6-2-instant" : undefined,
+    );
+    if (checked && state && state.value === state.min + effortIndex && chatGptModelFamilyMatches(descriptions, family, effort)) return "classic";
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   } while (true);

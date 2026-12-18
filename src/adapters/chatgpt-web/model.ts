@@ -60,7 +60,7 @@ export function resolveChatGptWebModelMode(
   if (!capabilities.solAvailable) {
     throw new Error("ChatGPT Sol modes are not available for this Luna-only account");
   }
-  const effort = reasoning ?? "high";
+  const effort = reasoning ?? "low";
   switch (effort) {
     case "low":
       return { modelId, effort, displayLabel: "Instant", uiEffortIndex: 0, thinkEnabled: false, localTools: capabilities.localToolsEnabled };

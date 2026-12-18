@@ -3,13 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-arm64.dmg"><img src="assets/readme/download-macos.svg" width="224" height="64" alt="macOS · Apple silicon"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-linux-x64.AppImage"><img src="assets/readme/download-linux.svg" width="224" height="64" alt="Linux · x64"></a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.8/codex-web-gpt-6.2.8-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-x64.dmg">macOS Intel</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">所有版本</a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">所有版本</a>
 </p>
 
 <p align="center">
@@ -24,7 +22,7 @@
   <a href="#get-started">开始使用</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases">更新内容</a> · <a href="docs/architecture.md">架构</a> · <a href="TROUBLESHOOTING.md">故障排除</a>
 </p>
 
-在 Codex 原生模型选择器中使用账户可用的 ChatGPT 网页版模型，包括 Pro。消息通过已登录的 ChatGPT 网页会话发送，并受该账户适用的使用限制约束。保留原有的界面、任务、图片和流式输出。
+在 Codex 原生模型选择器中使用 ChatGPT 网页版。消息通过已登录的会话发送，并受账户使用限制约束。
 
 完整 harness 模式通过 MCP 将 ChatGPT 连接到当前任务的文件、终端、工具和审批流程。对话始终关联到你的 Codex 任务，上下文增长时也能继续工作。
 
@@ -32,11 +30,11 @@
 
 ## 开始使用
 
-**可用模型：** Free/Go → **Luna / Think**；具有推理控制选项的账户 → **Instant–High**，并按实际可用状态提供 **Extra High** 和 **Pro**。启动器会自动检测账户可用的模型。
+有模型选择器的账户在自动模式下仅提供 **GPT-6.2 Sol Instant (Web)**。无法确认模型时不会发送消息。
 
 1. **安装启动器**：点击上方对应系统的下载按钮。
 2. **登录 ChatGPT**：在内置浏览器中登录并运行浏览器冒烟测试。
-3. **安装模型**：重启一次 Codex。在自动模式下，选择名称以 **(Web)** 结尾的模型。Pro 版本使用独立条目，Sol 推理等级通过 Effort 选择。Zero Risk 保留专用条目。
+3. **安装模型**，重启 Codex 并选择 **GPT-6.2 Sol Instant (Web)**。Zero Risk 保留专用条目。
 4. **需要使用工具编程时**：打开启动器中的 **MCP**，完成下方的完整 harness 设置。
 
 应用已包含浏览器和运行时，无需另外安装 Chrome、Node 或 Bun。
@@ -45,12 +43,6 @@
 <summary><strong>命令行安装、更新与修复</strong></summary>
 
 更新前请退出启动器。以下安装脚本会选择正确的平台和架构、验证发布的校验和，并保留 ChatGPT 配置文件和启动器设置。
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh
-```
 
 **Windows PowerShell**
 
@@ -65,7 +57,7 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 
 <a id="modes"></a>
 
-自动模式在账户没有推理选择器时提供 Luna/Think；否则提供 Instant–High，并分别按账户实际可用状态显示 Extra High 和 Pro。
+自动模式在发送前验证模型和推理级别。无法确认 GPT-6.2 Sol Instant 时不会发送消息。
 
 | 模式 | 发送消息 | 本地 Codex 工具 |
 | --- | --- | --- |
@@ -73,7 +65,9 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 | **Full harness (With Automation)** | 自动 | 支持，通过 MCP |
 | **Zero Risk** | 手动粘贴并发送 | 支持，通过独立 MCP 连接器 |
 
-Zero Risk 不读取或操作 ChatGPT 页面。请自行选择模型和 `Codex Zero Risk` 连接器，粘贴并发送准备好的提示词，再在启动器中确认 **Sent**。名称以 **(Web)** 结尾的自动模型会在 Codex 中提供其支持的 Effort 选项。Instant 和各个 Pro 版本使用独立条目，以保留各自的上下文额度；旧任务中保存的模型条目仍使用原来的固定模式。
+Zero Risk 不读取或操作 ChatGPT 页面。请自行选择模型和 `Codex Zero Risk` 连接器，粘贴并发送准备好的提示词，再在启动器中确认 **Sent**。
+
+原先选择其他 Sol 或 Pro 的网页任务、消息建议和上下文压缩均使用 GPT-6.2 Sol Instant。Codex 原生模型保持原有设置。
 
 <a id="full-harness"></a>
 
@@ -86,10 +80,7 @@ Zero Risk 不读取或操作 ChatGPT 页面。请自行选择模型和 `Codex Ze
 
 > **限制**
 >
-> 有关 **GPT-5.6 Sol Pro** 和 **GPT-6 Astra** 当前的 ChatGPT 消息额度，请参阅
-> [Limits](https://github.com/miuuyy/codex-chatgpt-web/discussions/309)。Token 上下文上限取决于
-> 账户类型和所选 effort。Plus 的 Medium/High 使用实测的 90,000-token 窗口；启用实验性的
-> **3× context** 后最高为 270,000 tokens，并且全程支持原生 Codex compaction。
+> GPT-6.2 Sol Instant 使用标准上下文。账户用量限制由 ChatGPT 决定。
 
 1. 完成启动器中的必需设置。
 2. 在启动器中打开 **MCP**。请在将使用 ChatGPT 连接器的同一个 OpenAI 账户中创建 Tunnel

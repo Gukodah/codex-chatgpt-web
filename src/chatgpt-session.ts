@@ -117,9 +117,15 @@ export async function readChatGptEffortCapabilities(
   if (await waitForChatGptEffortRange(activation, timeout, options.signal) === "locked") {
     throw new Error(await chatGptLockedEffortMessage(chatGptLockedEffortPanel(activation.menu)));
   }
-  const { available } = await readChatGptEffortSnapshot(activation.sliderContainer);
+  const { available, selectionLabel, mergedPicker } = await readChatGptEffortSnapshot(activation.sliderContainer);
   options.signal?.throwIfAborted();
-  return { solAvailable: true, extraHighAvailable: available[3] === true, proAvailable: available[4] === true };
+  // Plus also shows five ticks for merged Default and Astra. Neither proves Pro access.
+  const unverifiedRange = mergedPicker || selectionLabel?.startsWith("gpt-6.3-astra") === true;
+  return {
+    solAvailable: true,
+    extraHighAvailable: !unverifiedRange && available[3] === true,
+    proAvailable: !unverifiedRange && available[4] === true,
+  };
 }
 
 export async function detectChatGptAccountCapabilities(
