@@ -193,3 +193,47 @@ test("a conflicting active header identifier vetoes the visible Instant label", 
     else Reflect.deleteProperty(globalThis, "getComputedStyle");
   }
 });
+
+test("Sol selection clicks the explicit row mounted on opening the advanced list", async () => {
+  let advanced = false;
+  let checked = false;
+  const trigger = {
+    filter() { return this; },
+    count: async () => 1,
+    click: async () => { advanced = true; },
+  };
+  const menu = { menu: {
+    locator: () => ({
+      count: async () => 1, getAttribute: async () => "simple", locator: () => trigger,
+    }),
+    getByRole: (_role: string, { name }: { name: RegExp }) => ({
+      count: async () => Number(advanced && name.test("GPT-6.2 Sol")),
+      waitFor: async () => { if (!name.test("GPT-6.2 Sol")) throw new Error("stale Latest locator"); },
+      getAttribute: async (key: string) => key === "aria-checked" ? String(checked) : "",
+      isEnabled: async () => true,
+      press: async () => { throw new Error("unexpected keyboard activation"); },
+      click: async ({ trial }: { trial?: boolean }) => { if (!trial) checked = true; },
+    }),
+  } } as unknown as Parameters<typeof selectChatGptModelFamily>[0];
+  expect(await selectChatGptModelFamily(menu, "6.2", async () => menu, "low")).toBe(menu);
+  expect(checked).toBeTrue();
+});
+
+test("seven-row picker routes Instant to 6.2 even when GPT-6.2 Sol Light is checked", async () => {
+  const labels = ["Default", "GPT-6.3 Astra", "GPT-6.2 Astra", "GPT-6.2 Sol", "6.2", "GPT-6.1 Terra", "GPT-6 Luna"];
+  let selected = "GPT-6.2 Sol";
+  const menu = { menu: {
+    locator: () => ({ count: async () => 1, getAttribute: async () => "advanced" }),
+    getByRole: (_role: string, { name }: { name: RegExp }) => {
+      const matches = labels.filter(label => name.test(label));
+      return {
+        count: async () => matches.length,
+        getAttribute: async (key: string) => key === "aria-checked" ? String(matches[0] === selected) : null,
+        waitFor: async () => {},
+        click: async () => { selected = matches[0]!; },
+      };
+    },
+  } } as unknown as Parameters<typeof selectChatGptModelFamily>[0];
+  await selectChatGptModelFamily(menu, "6.2", async () => menu, "low");
+  expect(selected).toBe("6.2");
+});

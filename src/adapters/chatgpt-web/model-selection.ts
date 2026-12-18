@@ -39,6 +39,9 @@ export async function selectChatGptModelFamily(
     if (await option.count() > 1) throw familyError(family);
     if (await option.count() === 1 && await option.getAttribute("aria-checked") === "true") return menu;
     await openChatGptModelRows(menu.menu);
+    // Advanced view can mount explicit rows that supersede Latest.
+    option = await familyOption(menu, family, effort);
+    if (await option.count() > 1) throw familyError(family);
     try {
       await option.waitFor({ state: "visible", timeout: 1_500 });
     } catch (hidden) {
@@ -57,7 +60,23 @@ export async function selectChatGptModelFamily(
     // keyboard-accessible. Use the menu item's native Enter activation.
     if (await option.getAttribute("data-radix-collection-item") !== null) {
       if (!await option.isEnabled()) throw familyError(family);
-      await option.press("Enter", { timeout: 5_000 });
+      if (family === "6.2" && effort === "low") {
+        // Prefer a real pointer activation for Sol. An overlay can block it
+        // on older Radix menus, where keyboard activation still works.
+        let actionable = false;
+        try {
+          await option.click({ trial: true, timeout: 1_500 });
+          actionable = true;
+        } catch (error) {
+          if (!(error instanceof Error) || error.name !== "TimeoutError"
+            || !await option.isVisible() || !await option.isEnabled()
+            || await option.getAttribute("aria-checked") === "true") throw error;
+        }
+        if (actionable) await option.click({ timeout: 5_000 });
+        else await option.press("Enter", { timeout: 5_000 });
+      } else {
+        await option.press("Enter", { timeout: 5_000 });
+      }
     } else {
       await option.click({ timeout: 5_000 });
     }
