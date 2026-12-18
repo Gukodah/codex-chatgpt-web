@@ -272,7 +272,7 @@ test("a transient effort control cannot establish either paid or Luna capabiliti
   expect(visibilityReads).toBe(2);
 });
 
-function reasoningPicker(options: { max?: string; locks?: Array<string | null>; delay?: number; missing?: boolean; loseSelectionOnClose?: boolean; power?: boolean; disabled?: string; staleAttributeMax?: string; maxAfterClose?: string; locksAfterClose?: Array<string | null> } = {}) {
+function reasoningPicker(options: { selectionLabel?: string; max?: string; locks?: Array<string | null>; delay?: number; missing?: boolean; loseSelectionOnClose?: boolean; power?: boolean; disabled?: string; staleAttributeMax?: string; maxAfterClose?: string; locksAfterClose?: Array<string | null> } = {}) {
   let value = 0;
   let opened = true;
   let closedOnce = false;
@@ -302,10 +302,12 @@ function reasoningPicker(options: { max?: string; locks?: Array<string | null>; 
       // ticks have data-selected. Its fourth position is a locked Pro upsell.
       const locks = (closedOnce ? options.locksAfterClose : undefined) ?? options.locks ?? Array.from({ length: Number(max()) + 1 }, () => "false");
       const attribute = options.power ? "data-model-picker-power-slider" : "data-model-reasoning-effort-slider";
-      const document = createDocument(`<div ${attribute}>
+      const document = createDocument(`<div role="menu">
+        <div data-model-picker-view-toggle="true"><span data-model-selection-label="${options.selectionLabel ?? ""}"></span></div>
+        <div ${attribute}>
         <span data-locked="false" data-orientation="horizontal" aria-disabled="${options.disabled ?? "false"}"><span>${locks.map((lock, index) =>
           `<span data-selected="${index <= value}"${lock === null ? "" : ` data-locked="${lock}"`}></span>`).join("")}
-        </span><span role="slider" aria-valuemin="0" aria-valuemax="${max()}" aria-valuenow="${value}"></span></span></div>`);
+        </span><span role="slider" aria-valuemin="0" aria-valuemax="${max()}" aria-valuenow="${value}"></span></span></div></div>`);
       return read(document.querySelector(`[${attribute}]`)!);
     },
     isVisible: async () => true,
@@ -393,6 +395,12 @@ test("the authoritative three-step range is non-Pro; a malformed range fails clo
 test("the four-step browser range keeps Extra High available when Pro is unavailable", async () => {
   await expect(detectChatGptAccountCapabilities(reasoningPicker({ max: "3" }).page as never))
     .resolves.toEqual({ solAvailable: true, extraHighAvailable: true, proAvailable: false });
+});
+
+test("a five-position Astra slider is not evidence of Pro context on Plus", async () => {
+  const fixture = reasoningPicker({ max: "4", power: true, selectionLabel: "gpt-6.3-astra-wm" });
+  await expect(detectChatGptAccountCapabilities(fixture.page as never))
+    .resolves.toEqual({ solAvailable: true, extraHighAvailable: false, proAvailable: false });
 });
 
 test("capabilities read range and ticks together instead of combining different renders", async () => {

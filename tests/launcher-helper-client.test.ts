@@ -236,7 +236,7 @@ test("accepted compaction retires through the helper as completed without hiding
       let released = false;
       const prepare = async () => ({ text: "checkpoint instruction", images: [], release: () => { released = true; } });
       await expect(client.run({
-        traceId, modelId: "gpt-5.6-sol", reasoning: "high",
+        traceId, modelId: "gpt-5.6-sol", modelFamily: "6.2", reasoning: "low",
         capabilities: { localToolsEnabled: false, solAvailable: true, extraHighAvailable: false, proAvailable: false },
         nativeConnector: true, conversationKey: "a".repeat(64), requireRetainedConversation: true,
         prepare, prepareResume: prepare, abortSignal: controller.signal,

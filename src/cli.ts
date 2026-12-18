@@ -77,12 +77,12 @@ Setup options:
   --restart-service            Explicitly restart this project's daemon after an update
   --login                      Refresh the stored ChatGPT login even if one exists
   --auto-approve-tool-calls    Opt in to per-call browser clicks on "Allow once" prompts
-  --bigger-context             Enable experimental adaptive 1/2/6-message context
+  --bigger-context             Enable experimental multi-message context for Luna/Think
   --fresh-conversation         Start each automatic turn in a fresh browser chat
   --retained-conversation      Reuse the browser chat between turns (default)
   --temporary-chats            Use Temporary Chat for new task conversations (default)
   --ordinary-chats             Keep new task conversations in ChatGPT history
-  --composer-predictions       Enable next-message suggestions using GPT-6 Sol Medium (default)
+  --composer-predictions       Enable next-message suggestions using GPT-6.2 Sol Instant (default)
   --no-composer-predictions    Disable next-message suggestions for Web models
   --skill-attachments         Experimental selected skills as text attachments
   --inline-skills             Keep selected skills inline (default)

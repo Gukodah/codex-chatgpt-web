@@ -4,7 +4,7 @@ export const CHATGPT_WEB_BACKEND_MODEL = "gpt-5.6-sol";
 /** Internal Luna transport identity; the Free UI does not expose a selectable model version. */
 export const CHATGPT_WEB_LUNA_BACKEND_MODEL = "gpt-5.6-luna";
 export const CHATGPT_WEB_GPT6_INSTANT_BIGGER_CONTEXT_ERROR =
-  "GPT-6 Instant uses standard context. Select Medium, High or an available Extra High or Pro mode to use Bigger Context.";
+  "GPT-6.2 Sol Instant uses standard context. Compact the task before retrying.";
 /** Internal adapter identity for a turn whose ChatGPT model is selected by the user in the launcher. */
 export const CHATGPT_WEB_ZERO_RISK_BACKEND_MODEL = "chatgpt-web-zero-risk";
 /** Internal adapter identity for the explicitly enabled, Pro-sized Zero Risk context profile. */
@@ -318,7 +318,6 @@ interface ChatGptWebModelRouteBase {
   description: string;
   codexEffort: ChatGptWebCodexEffort;
   requiresPro: boolean;
-  requiresExtraHigh?: boolean;
   /** Old task identities remain resolvable, but are omitted from the picker. */
   legacy?: boolean;
   /** Omission denotes an immutable route, including all pre-6.0 task identities. */
@@ -344,7 +343,7 @@ export type ChatGptWebModelRoute = ChatGptWebAutomaticModelRoute | ChatGptWebZer
 
 export interface ChatGptWebAccountCapabilities {
   solAvailable: boolean;
-  /** Missing in older saved observations; setup must probe before exposing Extra High. */
+  /** Optional in older saved observations. */
   extraHighAvailable?: boolean;
   proAvailable: boolean;
   experimentalBiggerContext?: boolean;
@@ -416,168 +415,41 @@ export const CHATGPT_WEB_LUNA_MODEL_ROUTES: readonly ChatGptWebModelRoute[] = [
   CHATGPT_WEB_LUNA_MODEL_ROUTE,
 ];
 
-/**
- * Preserve the exact pre-6.0 bindings for saved tasks, including the old unpinned Pro route.
- * Native Codex may normalize its technical effort; these identities have always owned the mode.
- */
-export const CHATGPT_WEB_LEGACY_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] = [
-  {
-    slug: "chatgpt-web/light",
-    displayName: "ChatGPT Web — Instant",
-    description: "ChatGPT Web Instant through the native Codex harness.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    codexEffort: "low",
-    adapterEffort: "low",
-    requiresPro: false,
-    legacy: true,
-  },
-  {
-    slug: "chatgpt-web/medium",
-    displayName: "ChatGPT Web — Medium",
-    description: "ChatGPT Web Medium through the native Codex harness.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    codexEffort: "medium",
-    adapterEffort: "medium",
-    requiresPro: false,
-    legacy: true,
-  },
-  {
-    slug: "chatgpt-web/high",
-    displayName: "ChatGPT Web — High",
-    description: "ChatGPT Web High through the native Codex harness.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    codexEffort: "high",
-    adapterEffort: "high",
-    requiresPro: false,
-    legacy: true,
-  },
-  {
-    slug: "chatgpt-web/extra-high",
-    displayName: "ChatGPT Web — Extra High",
-    description: "Account-gated ChatGPT Web Extra High through the native Codex harness.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    codexEffort: "xhigh",
-    adapterEffort: "xhigh",
-    requiresPro: false,
-    requiresExtraHigh: true,
-    legacy: true,
-  },
-  {
-    slug: "chatgpt-web/pro",
-    displayName: "ChatGPT Web — Pro",
-    description: "Account-gated ChatGPT Pro through the native Codex harness.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    codexEffort: "ultra",
-    adapterEffort: "max",
-    requiresPro: true,
-    legacy: true,
-  },
-];
+/** The only automatic Web selection for accounts with a model picker. */
+export const CHATGPT_WEB_SOL_INSTANT = {
+  slug: "chatgpt-web/gpt-6.2-sol-instant",
+  displayName: "GPT-6.2 Sol Instant (Web)",
+  description: "Uses GPT-6.2 Sol Instant with standard context. Stops before sending if ChatGPT cannot confirm this model.",
+  interactionMode: "automatic",
+  backendModel: CHATGPT_WEB_BACKEND_MODEL,
+  modelFamily: "6.2",
+  codexEffort: "low",
+  adapterEffort: "low",
+  requiresPro: false,
+} as const satisfies ChatGptWebAutomaticModelRoute;
 
-/** Group only efforts with identical context and compaction budgets. */
-export const CHATGPT_WEB_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] = [
-  {
-    slug: "chatgpt-web/gpt-6.2-sol-instant",
-    displayName: "GPT-6.2 Sol Instant (Web)",
-    description: "GPT-6.2 Sol Instant through ChatGPT. Uses standard context even when Bigger Context is enabled.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "6.2",
-    codexEffort: "low",
-    adapterEffort: "low",
-    supportedCodexEfforts: ["low"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-6.2-sol",
-    displayName: "GPT-6.2 Sol (Web)",
-    description: "GPT-6.2 Sol with Medium, High, or account-supported Extra High. Experimental Bigger Context is available on Plus and Pro, with a context window sized for the account.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "6.2",
-    codexEffort: "high",
-    adapterEffort: "high",
-    supportedCodexEfforts: ["medium", "high", "xhigh"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-6-sol-instant",
-    displayName: "GPT-6 Sol Instant (Web)",
-    description: "GPT-6 Sol Instant through ChatGPT. Uses standard context even when Bigger Context is enabled.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "6",
-    codexEffort: "low",
-    adapterEffort: "low",
-    supportedCodexEfforts: ["low"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-6-sol",
-    displayName: "GPT-6 Sol (Web)",
-    description: "GPT-6 Sol with Medium, High, or account-supported Extra High. Experimental Bigger Context is available on Plus and Pro, with a context window sized for the account.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "6",
-    codexEffort: "high",
-    adapterEffort: "high",
-    supportedCodexEfforts: ["medium", "high", "xhigh"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-5.6-sol-instant",
-    displayName: "GPT-5.6 Sol Instant (Web)",
-    description: "GPT-5.6 Sol Instant through ChatGPT, with its own context and compaction budget.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "5.6",
-    codexEffort: "low",
-    adapterEffort: "low",
-    supportedCodexEfforts: ["low"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-5.6-sol",
-    displayName: "GPT-5.6 Sol (Web)",
-    description: "GPT-5.6 Sol through ChatGPT with Medium, High, or account-supported Extra High reasoning.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "5.6",
-    codexEffort: "high",
-    adapterEffort: "high",
-    supportedCodexEfforts: ["medium", "high", "xhigh"],
-    requiresPro: false,
-  },
-  {
-    slug: "chatgpt-web/gpt-5.6-pro",
-    displayName: "GPT-5.6 Pro (Web)",
-    description: "GPT-5.6 Pro through ChatGPT. The fixed Max effort selects Pro.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "5.6",
-    codexEffort: "max",
-    adapterEffort: "max",
-    supportedCodexEfforts: ["max"],
-    requiresPro: true,
-  },
-  {
-    slug: "chatgpt-web/gpt-6-pro",
-    displayName: "GPT-6 Pro (Web)",
-    description: "GPT-6 Pro through ChatGPT. The fixed Max effort selects Pro.",
-    interactionMode: "automatic",
-    backendModel: CHATGPT_WEB_BACKEND_MODEL,
-    modelFamily: "6",
-    codexEffort: "max",
-    adapterEffort: "max",
-    supportedCodexEfforts: ["max"],
-    requiresPro: true,
-  },
-];
+export const CHATGPT_WEB_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] = [CHATGPT_WEB_SOL_INSTANT];
+
+// Keep saved task IDs distinct for continuation checks. Their previous reasoning
+// settings must never request a metered browser mode, even during compaction.
+export const CHATGPT_WEB_LEGACY_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] = [
+  "gpt-6.2-sol",
+  "gpt-6-sol-instant",
+  "gpt-6-sol",
+  "gpt-5.6-sol-instant",
+  "gpt-5.6-sol",
+  "gpt-5.6-pro",
+  "gpt-6-pro",
+  "light",
+  "medium",
+  "high",
+  "extra-high",
+  "pro",
+].map(id => ({
+  ...CHATGPT_WEB_SOL_INSTANT,
+  slug: CHATGPT_WEB_MODEL_PREFIX + id,
+  legacy: true,
+}));
 
 const routesBySlug = new Map(
   [
@@ -611,12 +483,9 @@ export function availableChatGptWebModelRoutes(
   if (!capabilities.solAvailable) return includeLegacy
     ? [...CHATGPT_WEB_LUNA_MODEL_ROUTES, CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE, CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE]
     : CHATGPT_WEB_LUNA_MODEL_ROUTES;
-  const candidates = includeLegacy
+  return includeLegacy
     ? [...CHATGPT_WEB_MODEL_ROUTES, ...CHATGPT_WEB_LEGACY_MODEL_ROUTES]
     : CHATGPT_WEB_MODEL_ROUTES;
-  return candidates.filter(route =>
-    (!route.requiresPro || capabilities.proAvailable)
-    && (!route.requiresExtraHigh || capabilities.extraHighAvailable));
 }
 
 export function chatGptWebRouteEfforts(
@@ -658,11 +527,7 @@ export function requireChatGptWebModelRoute(
   if (!capabilities.solAvailable) {
     throw new Error(`${route.displayName} is not available for this Luna-only account`);
   }
-  if ((route.requiresPro && !capabilities.proAvailable)
-    || (route.requiresExtraHigh && !capabilities.extraHighAvailable)) {
-    throw new Error(`${route.displayName} is not available for this account`);
-  }
-  return resolveRouteEffort(route, capabilities, reasoning);
+  return route;
 }
 
 function resolveRouteEffort(

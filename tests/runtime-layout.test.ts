@@ -240,6 +240,14 @@ test("launcher browser ownership is explicit in provider configuration", () => {
   });
 });
 
+test("Sol provider only advertises Instant even if a saved profile enabled Bigger Context", () => {
+  const provider = providerConfig({ ...defaultConfig("full"), solAvailable: true,
+    extraHighAvailable: true, proAvailable: true, experimentalBiggerContext: true });
+  expect(provider.modelReasoningEfforts).toEqual({ "gpt-5.6-sol": ["low"] });
+  expect(provider.modelDefaultReasoningEfforts).toEqual({ "gpt-5.6-sol": "low" });
+  expect(provider.chatgptWeb?.experimentalBiggerContext).toBeFalse();
+});
+
 test("Luna-only provider configuration exposes only the Luna backend", () => {
   const config = defaultConfig("browser-only");
   config.solAvailable = false;
