@@ -17,7 +17,7 @@ test("DEV harness configuration cannot bind a Responses listener", () => {
   expect(() => startServer(config)).toThrow("cannot start a Responses listener");
 });
 
-test("Luna Bigger Context reaches the adapter for every Free route and response mode", async () => {
+test("retired routes cannot start the adapter even with a saved Bigger Context preference", async () => {
   for (const mode of ["browser-only", "full"] as const) for (const stream of [false, true]) {
     for (const model of ["chatgpt-web/gpt-5.6-luna", "chatgpt-web/luna", "chatgpt-web/think"]) {
       const config = { ...defaultConfig(mode), solAvailable: false, experimentalBiggerContext: true };
@@ -28,17 +28,11 @@ test("Luna Bigger Context reaches the adapter for every Free route and response 
         body: JSON.stringify({ model, input: "hello", stream }),
       }), config, () => ({
         name: "luna-bigger-context-test",
-        async runTurn(parsed, _incoming, emit) {
-          adapterStarted = true;
-          expect(parsed.modelId).toBe("gpt-5.6-luna");
-          emit({ type: "text_delta", text: "ready", phase: "final_answer" });
-          emit({ type: "done", stopReason: "stop", endTurn: true,
-            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimated: true } });
-        },
+        async runTurn() { adapterStarted = true; },
       }));
-      expect(response.status).toBe(200);
-      expect(await response.text()).toContain("ready");
-      expect(adapterStarted).toBeTrue();
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("not enabled");
+      expect(adapterStarted).toBeFalse();
     }
   }
 });
@@ -1427,7 +1421,7 @@ test("a cancelled model request does not replace health from the last completed 
 // (cross-site, or same-origin after DNS rebinding). Browsers attach Origin to those requests.
 test("a web page cannot start or control turns through the loopback route", async () => {
   let adapterTurns = 0;
-  const server = startServer({ ...defaultConfig("browser-only"), port: 0, solAvailable: false }, {
+  const server = startServer({ ...defaultConfig("browser-only"), port: 0 }, {
     adapterFactory: () => ({
       name: "browser-origin-test",
       async runTurn(_parsed, _incoming, emit) {
@@ -1439,7 +1433,7 @@ test("a web page cannot start or control turns through the loopback route", asyn
     }),
   });
   const base = `http://127.0.0.1:${server.port}`;
-  const body = JSON.stringify({ model: "chatgpt-web/gpt-5.6-luna", input: "hello", stream: false });
+  const body = JSON.stringify({ model: "chatgpt-web/gpt-6.2-sol-instant", input: "hello", stream: false });
   try {
     for (const origin of ["https://attacker.example", `http://rebound.example:${server.port}`, "null"]) {
       for (const path of ["/v1/responses", "/v1/responses/compact", "/v1/alpha/search", "/admin/cancel-turns"]) {

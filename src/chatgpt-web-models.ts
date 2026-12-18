@@ -373,48 +373,6 @@ export const CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE: ChatGptWebZeroRiskModelRoute
   requiresPro: true,
 };
 
-export const CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE: ChatGptWebAutomaticModelRoute = {
-  slug: "chatgpt-web/luna",
-  displayName: "ChatGPT Web — Luna",
-  description: "ChatGPT Web Luna for accounts without the Sol model selector.",
-  interactionMode: "automatic",
-  backendModel: CHATGPT_WEB_LUNA_BACKEND_MODEL,
-  codexEffort: "low",
-  adapterEffort: "low",
-  requiresPro: false,
-  legacy: true,
-};
-
-export const CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE: ChatGptWebModelRoute = {
-  slug: "chatgpt-web/think",
-  displayName: "ChatGPT Web — Think",
-  description: "ChatGPT Web Think for Luna-only accounts.",
-  interactionMode: "automatic",
-  backendModel: CHATGPT_WEB_LUNA_BACKEND_MODEL,
-  codexEffort: "low",
-  // The backend model remains Luna. This internal adapter effort distinguishes the explicit
-  // Think route after Codex has selected its separate catalog row.
-  adapterEffort: "medium",
-  requiresPro: false,
-  legacy: true,
-};
-
-export const CHATGPT_WEB_LUNA_MODEL_ROUTE: ChatGptWebAutomaticModelRoute = {
-  slug: "chatgpt-web/gpt-5.6-luna",
-  displayName: "Luna (Web)",
-  description: "ChatGPT Luna. Light selects the ordinary mode; Medium enables Think.",
-  interactionMode: "automatic",
-  backendModel: CHATGPT_WEB_LUNA_BACKEND_MODEL,
-  codexEffort: "low",
-  adapterEffort: "low",
-  supportedCodexEfforts: ["low", "medium"],
-  requiresPro: false,
-};
-
-export const CHATGPT_WEB_LUNA_MODEL_ROUTES: readonly ChatGptWebModelRoute[] = [
-  CHATGPT_WEB_LUNA_MODEL_ROUTE,
-];
-
 /** The only automatic Web selection for accounts with a model picker. */
 export const CHATGPT_WEB_SOL_INSTANT = {
   slug: "chatgpt-web/gpt-6.2-sol-instant",
@@ -455,10 +413,7 @@ const routesBySlug = new Map(
   [
     CHATGPT_WEB_ZERO_RISK_MODEL_ROUTE,
     CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE,
-    ...CHATGPT_WEB_LUNA_MODEL_ROUTES,
     ...CHATGPT_WEB_MODEL_ROUTES,
-    CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE,
-    CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE,
     ...CHATGPT_WEB_LEGACY_MODEL_ROUTES,
   ]
     .map(route => [route.slug, route]),
@@ -480,9 +435,7 @@ export function availableChatGptWebModelRoutes(
       ? [CHATGPT_WEB_ZERO_RISK_MODEL_ROUTE, CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE]
       : [CHATGPT_WEB_ZERO_RISK_MODEL_ROUTE];
   }
-  if (!capabilities.solAvailable) return includeLegacy
-    ? [...CHATGPT_WEB_LUNA_MODEL_ROUTES, CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE, CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE]
-    : CHATGPT_WEB_LUNA_MODEL_ROUTES;
+  if (!capabilities.solAvailable) return [];
   return includeLegacy
     ? [...CHATGPT_WEB_MODEL_ROUTES, ...CHATGPT_WEB_LEGACY_MODEL_ROUTES]
     : CHATGPT_WEB_MODEL_ROUTES;
@@ -499,7 +452,6 @@ export function chatGptWebRouteEfforts(
 export function requireChatGptWebModelRoute(
   modelId: string,
   capabilities: ChatGptWebAccountCapabilities,
-  reasoning?: string,
 ): ChatGptWebModelRoute {
   if (capabilities.browserInteractionMode === "manual" && capabilities.experimentalBiggerContext) {
     throw new Error("Zero Risk does not support Bigger Context");
@@ -518,28 +470,8 @@ export function requireChatGptWebModelRoute(
   if (route.interactionMode === "manual") {
     throw new Error(`${route.displayName} is only available while Zero Risk is enabled`);
   }
-  if (route.backendModel === CHATGPT_WEB_LUNA_BACKEND_MODEL) {
-    if (capabilities.solAvailable) {
-      throw new Error(`${route.displayName} is only available for Luna-only accounts`);
-    }
-    return resolveRouteEffort(route, capabilities, reasoning);
-  }
   if (!capabilities.solAvailable) {
-    throw new Error(`${route.displayName} is not available for this Luna-only account`);
+    throw new Error("Automatic ChatGPT Web requires the GPT-6.2 Sol Instant selector. Check the account and run setup again.");
   }
   return route;
-}
-
-function resolveRouteEffort(
-  route: ChatGptWebAutomaticModelRoute,
-  capabilities: ChatGptWebAccountCapabilities,
-  reasoning?: string,
-): ChatGptWebAutomaticModelRoute {
-  if (!route.supportedCodexEfforts) return route;
-  const effort = reasoning ?? route.codexEffort;
-  if (!chatGptWebRouteEfforts(route, capabilities).includes(effort as ChatGptWebCodexEffort)) {
-    throw new Error(`${route.displayName} does not support effort ${JSON.stringify(effort)} for this account`);
-  }
-  if (effort === route.codexEffort) return route;
-  return { ...route, codexEffort: effort as ChatGptWebCodexEffort, adapterEffort: effort as ChatGptWebAdapterEffort };
 }

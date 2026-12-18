@@ -192,7 +192,7 @@ for (const development of [false, true]) for (const interaction of ["manual", "a
 }
 
 for (const development of [false, true]) {
-  test(`${development ? "DEV" : "production"} allows Luna Bigger Context and preserves it across account refresh`, async () => {
+  test(`${development ? "DEV" : "production"} refuses to install a fallback when Sol is unavailable`, async () => {
     const root = mkdtempSync(join(tmpdir(), "codex-web-luna-setup-"));
     const configPath = join(root, "config.json");
     const existing = {
@@ -223,18 +223,9 @@ for (const development of [false, true]) {
       const options = { mode: "browser-only" as const, subagentProtocol: "native" as const, port,
         browserHostDescriptorPath: join(root, "launcher-browser.json"), acknowledgedUnofficial: true };
       const configure = development ? setupDevProfile : setup;
-      await configure(options);
-      expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ solAvailable: false, experimentalBiggerContext: true });
-      await configure({ ...options, experimentalBiggerContext: true });
-      expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ solAvailable: false, experimentalBiggerContext: true });
-      // Refreshing a previously paid account preserves the explicitly enabled feature on Free.
-      existing.solAvailable = true;
-      await configure({ ...options, refreshAccountCapabilities: true });
-      expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ solAvailable: false, experimentalBiggerContext: true });
-      existing.solAvailable = false;
-      await configure({ ...options, experimentalBiggerContext: false });
-      expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ solAvailable: false, experimentalBiggerContext: false });
-      expect(existing.experimentalBiggerContext).toBeTrue();
+      await expect(configure(options)).rejects.toThrow("requires the GPT-6.2 Sol Instant selector");
+      expect(save).not.toHaveBeenCalled();
+      expect(integrate).not.toHaveBeenCalled();
       scannedSolAvailable = true;
       await configure({ ...options, refreshAccountCapabilities: true, experimentalBiggerContext: true });
       expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ solAvailable: true, experimentalBiggerContext: true });

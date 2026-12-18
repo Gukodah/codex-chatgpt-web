@@ -117,7 +117,7 @@ test("Bigger Context waits for startup and route recovery without invalidating h
       + "\nregisterIpc({ logger, stateStore });", context);
     const start = electronMain.indexOf("} else void (async () => {");
     vm.runInContext(electronMain.slice(start + "} else ".length, electronMain.indexOf('  app.on("before-quit"', start)), context);
-    const setting = handlers.get("launcher:bigger-context")({}, true);
+    const setting = handlers.get("launcher:bigger-context")({}, false);
     // Runtime startup proceeds even if the browser session check never completes.
     // Settings still wait for runtime readiness, and read-only UI stays usable.
     assert.equal((await handlers.get("launcher:limits")()).enabled, false);
@@ -125,7 +125,8 @@ test("Bigger Context waits for startup and route recovery without invalidating h
     completeRuntime();
     await setting;
     assert.deepEqual(calls, fails ? ["startup", "recovery", "setting"] : ["startup", "route", "setting"]);
-    assert.equal(state.experimentalBiggerContext, true);
+    assert.equal(state.experimentalBiggerContext, false);
+    await assert.rejects(handlers.get("launcher:bigger-context")({}, true), /requires standard context/);
     assert.equal(state.coreSetupComplete, !fails, "only a real startup failure may invalidate setup");
   }
 });
@@ -713,12 +714,12 @@ test("fresh-conversation snapshot uses runtime configuration and mode switching 
   assert.equal((await snapshot()).state.biggerContextAvailable, false);
   assert.equal((await snapshot()).state.experimentalBiggerContext, false);
   config.solAvailable = false;
-  assert.equal((await snapshot()).state.biggerContextAvailable, true);
+  assert.equal((await snapshot()).state.biggerContextAvailable, false);
 });
 
-test("changing Bigger Context retires ready automatic chats before a previous mode can reuse them", () => {
+test("retiring Bigger Context releases only ready automatic chats", () => {
   const vm = require("node:vm");
-  const state = { experimentalBiggerContext: false, experimentalFreshConversationPerTurn: false, useTemporaryChats: false,
+  const state = { experimentalBiggerContext: true, experimentalFreshConversationPerTurn: false, useTemporaryChats: false,
     autoApproveToolCalls: false, biggerContextAvailable: true };
   const tabs = new Map([
     ["old", { status: "ready", conversationKey: "old-luna", interactionMode: "automatic" }],
@@ -734,7 +735,7 @@ test("changing Bigger Context retires ready automatic chats before a previous mo
   const store = { read: () => state, update: patch => Object.assign(state, patch) };
   context.syncBrowserPreferences(store, { solAvailable: false, experimentalBiggerContext: true, useTemporaryChats: false });
   assert.deepEqual(released, ["old-luna"]);
-  assert.equal(state.experimentalBiggerContext, true);
+  assert.equal(state.experimentalBiggerContext, false);
   assert.equal(tabs.has("active"), true);
   assert.equal(tabs.has("manual"), true);
   context.syncBrowserPreferences(store, { solAvailable: false, experimentalBiggerContext: true, useTemporaryChats: false });

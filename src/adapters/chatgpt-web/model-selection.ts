@@ -3,6 +3,7 @@ import {
   chatGptModelOption,
   chatGptLockedEffortPanel,
   expandChatGptOlderModelRows,
+  mergedSolInstantEvidence,
   openChatGptModelRows,
   parseChatGptEffortSliderState,
   parseChatGptModelAnnouncement,
@@ -133,9 +134,18 @@ export async function assertChatGptModelFamily(
   effort: ChatGptWebAdapterEffort,
   effortIndex: number,
   settleMs = 0,
-): Promise<void> {
+): Promise<"merged" | "classic"> {
   const deadline = Date.now() + settleMs;
   do {
+    if (family === "6.2" && effort === "low" && effortIndex === 0) {
+      const merged = await mergedSolInstantEvidence(menu.menu);
+      if (merged === true) return "merged";
+      if (merged === false) {
+        if (Date.now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        continue;
+      }
+    }
     const option = await familyOption(menu, family, effort);
     const checked = await option.count() === 1 && await option.getAttribute("aria-checked") === "true";
     const state = parseChatGptEffortSliderState(
@@ -145,7 +155,7 @@ export async function assertChatGptModelFamily(
     const descriptions = await readChatGptModelAnnouncements(
       menu.slider, family === "6.2" && effort === "low" ? "gpt-6-2-instant" : undefined,
     );
-    if (checked && state && state.value === state.min + effortIndex && chatGptModelFamilyMatches(descriptions, family, effort)) return;
+    if (checked && state && state.value === state.min + effortIndex && chatGptModelFamilyMatches(descriptions, family, effort)) return "classic";
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   } while (true);

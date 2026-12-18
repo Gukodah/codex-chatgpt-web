@@ -159,6 +159,59 @@ export function parseChatGptModelAnnouncement(text: string): {
   return { version: match[1]!, ...(match[2] ? { name: match[2].toLowerCase() } : {}), mode: canonicalMode };
 }
 
+/**
+ * The merged picker can normalize explicit Sol to Default after Escape.
+ * Read one revision of the owned menu. Default by itself identifies no model.
+ * null means an older picker, false means the merged picker lacks proof.
+ */
+export async function mergedSolInstantEvidence(menu: Locator): Promise<boolean | null> {
+  return menu.evaluate(root => {
+    const groups = root.querySelectorAll('[data-merged-picker="true"]');
+    if (!groups.length) return null;
+    const group = groups[0]!;
+    if (groups.length !== 1 || group.getAttribute("data-model-picker-view") !== "simple") return false;
+    const owner = root.ownerDocument.getElementById(root.getAttribute("aria-labelledby") ?? "");
+    if (!owner?.matches('button[data-composer-navigation-target="reasoning"][aria-expanded="true"][data-selected-reasoning-effort="none"]')) return false;
+
+    const rows = group.querySelectorAll('[role="menuitemradio"][aria-checked="true"], [role="menuitemradio"][data-model-selected="true"]');
+    if (rows.length !== 1 || rows[0]!.getAttribute("aria-checked") !== "true"
+      || rows[0]!.matches('[aria-disabled="true"], [data-disabled]')) return false;
+    const row = rows[0]!.textContent?.trim();
+    const normalized = row === "Default";
+    if (!normalized && row !== "GPT-6.2 Sol") return false;
+
+    const active = (selector: string) => {
+      const matches = [...group.querySelectorAll(selector)].filter(node => {
+        if (node.closest('[role="menu"]') !== root) return false;
+        for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+          if (parent.matches('[hidden], [inert], [aria-hidden="true"], [data-active="false"]')) return false;
+          const style = getComputedStyle(parent);
+          if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+        }
+        return true;
+      });
+      return matches.length === 1 ? matches[0] : undefined;
+    };
+    const header = active('[data-model-picker-view-toggle="true"]');
+    const label = active('[data-model-picker-view-toggle="true"] [data-model-selection-label]');
+    if (!label || !header?.contains(label)) return false;
+    if (label.getAttribute("data-model-selection-label") !== (normalized ? "gpt-6-2" : "gpt-6-2-instant")
+      || label.textContent?.trim() !== "6.2 Sol" || label.nextElementSibling?.textContent?.trim() !== "Instant") return false;
+
+    const item = active('[role="menuitem"][data-reasoning-slider]');
+    const sliders = item?.querySelectorAll('[role="slider"]');
+    if (!item || sliders?.length !== 1 || item.closest('[aria-disabled="true"], [data-locked="true"]')) return false;
+    const slider = sliders[0]!;
+    const max = slider.getAttribute("aria-valuemax");
+    if (slider.getAttribute("aria-valuemin") !== "0" || slider.getAttribute("aria-valuenow") !== "0"
+      || !max || !/^[1-5]$/.test(max)) return false;
+    const statuses = (item.getAttribute("aria-describedby") ?? "").split(/\s+/)
+      .map(id => root.ownerDocument.getElementById(id))
+      .filter(node => node?.getAttribute("role") === "status" && group.contains(node));
+    return statuses.length === 1 && statuses[0]!.textContent?.trim() === `Instant, 1 of ${Number(max) + 1}.`;
+  });
+}
+
 /** Read model evidence only from the slider's own active picker. */
 export async function readChatGptModelAnnouncements(slider: Locator, requiredLabel?: string): Promise<string[]> {
   return slider.evaluate((element, expected) => {
@@ -416,7 +469,7 @@ export function parseChatGptEffortSliderState(
 export async function readChatGptEffortSnapshot(
   sliderContainer: Locator,
   timeoutMs = 1_000,
-): Promise<ChatGptEffortSliderState & { available: boolean[]; selectionLabel?: string }> {
+): Promise<ChatGptEffortSliderState & { available: boolean[]; selectionLabel?: string; mergedPicker?: boolean }> {
   const deadline = Date.now() + timeoutMs;
   do {
     // Read the range, selection and locks in one DOM revision. Separate Playwright
@@ -427,6 +480,7 @@ export async function readChatGptEffortSnapshot(
       const power = container.hasAttribute("data-model-picker-power-slider")
         && Boolean(container.querySelector('[data-orientation="horizontal"][aria-disabled="false"]'));
       return {
+        mergedPicker: Boolean(container.closest('[data-merged-picker="true"]')),
         selectionLabel: container.closest('[role="menu"]')
           ?.querySelector('[data-model-picker-view-toggle="true"] [data-model-selection-label]')
           ?.getAttribute("data-model-selection-label") ?? undefined,
@@ -441,7 +495,10 @@ export async function readChatGptEffortSnapshot(
     if (!state) throw new Error("ChatGPT effort slider exposed an invalid ARIA range");
     if (snapshot.locks.some(lock => lock !== "true" && lock !== "false")) break;
     if (snapshot.locks.length === state.max - state.min + 1) {
-      return { ...state, available: snapshot.locks.map(lock => lock === "false"), selectionLabel: snapshot.selectionLabel };
+      return {
+        ...state, available: snapshot.locks.map(lock => lock === "false"),
+        selectionLabel: snapshot.selectionLabel, mergedPicker: snapshot.mergedPicker,
+      };
     }
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 50));

@@ -186,10 +186,10 @@ test("coherent DEV MCP payloads are bounded, deterministic, and distinct", () =>
   }));
 });
 
-test("new DEV chats default to the cheapest account-supported browser model", () => {
+test("new DEV chats default to the pinned automatic model", () => {
   expect(defaultDevChatModel({ ...defaultConfig("full"), solAvailable: true })).toBe("chatgpt-web/gpt-6.2-sol-instant");
-  expect(defaultDevChatModel({ ...defaultConfig("full"), solAvailable: false })).toBe("chatgpt-web/gpt-5.6-luna");
-  expect(DEV_CHAT_MODELS).toContain("chatgpt-web/think");
+  expect(defaultDevChatModel({ ...defaultConfig("full"), solAvailable: false })).toBe("chatgpt-web/gpt-6.2-sol-instant");
+  expect(DEV_CHAT_MODELS).not.toContain("chatgpt-web/think");
   expect(defaultDevChatModel({
     ...defaultConfig("full"),
     browserInteractionMode: "manual",
@@ -249,7 +249,7 @@ test("an existing DEV chat changes route only when the user explicitly requests 
   });
 });
 
-test("Bigger Context keeps standard Instant windows and expands only Luna", async () => {
+test("Bigger Context keeps standard Instant windows", async () => {
   const root = scratch("cgw-dev-bigger-context");
   const config = {
     ...defaultConfig("browser-only"),
@@ -290,16 +290,7 @@ test("Bigger Context keeps standard Instant windows and expands only Luna", asyn
   }
   const proState = bigger.open("six-pro", "chatgpt-web/gpt-6-pro").state;
   expect(bigger.status(proState)).toMatchObject({ contextWindow: 111_193, autoCompactTokenLimit: 95_000 });
-  const luna = new DevChatDriver({
-    ...biggerConfig,
-    solAvailable: false,
-    extraHighAvailable: false, proAvailable: false,
-  }, store, factory, root, { biggerContext: true });
-  for (const model of ["chatgpt-web/luna", "chatgpt-web/think"] as const) {
-    const state = luna.open(model.split("/")[1]!, model).state;
-    expect(luna.status(state)).toMatchObject({ contextWindow: 84_000, autoCompactTokenLimit: 59_424 });
-  }
-  await Promise.all([normal.close(), bigger.close(), luna.close()]);
+  await Promise.all([normal.close(), bigger.close()]);
 });
 
 test("browser-only DEV driver runs real turns without advertising simulated tools", async () => {

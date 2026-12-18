@@ -248,13 +248,12 @@ test("Sol provider only advertises Instant even if a saved profile enabled Bigge
   expect(provider.chatgptWeb?.experimentalBiggerContext).toBeFalse();
 });
 
-test("Luna-only provider configuration exposes only the Luna backend", () => {
+test("accounts without a selector expose no automatic backend", () => {
   const config = defaultConfig("browser-only");
   config.solAvailable = false;
   const provider = providerConfig(config);
-  expect(provider.models).toEqual(["gpt-5.6-luna"]);
-  expect(provider.defaultModel).toBe("gpt-5.6-luna");
-  expect(provider.modelReasoningEfforts).toEqual({ "gpt-5.6-luna": ["low", "medium"] });
+  expect(provider.models).toEqual([]);
+  expect(provider.modelReasoningEfforts).toEqual({});
   expect(provider.chatgptWeb).toMatchObject({ solAvailable: false, extraHighAvailable: false, proAvailable: false });
 });
 
