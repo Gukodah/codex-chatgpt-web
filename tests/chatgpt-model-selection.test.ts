@@ -193,3 +193,28 @@ test("a conflicting active header identifier vetoes the visible Instant label", 
     else Reflect.deleteProperty(globalThis, "getComputedStyle");
   }
 });
+
+test("Sol selection clicks the explicit row mounted on opening the advanced list", async () => {
+  let advanced = false;
+  let checked = false;
+  const trigger = {
+    filter() { return this; },
+    count: async () => 1,
+    click: async () => { advanced = true; },
+  };
+  const menu = { menu: {
+    locator: () => ({
+      count: async () => 1, getAttribute: async () => "simple", locator: () => trigger,
+    }),
+    getByRole: (_role: string, { name }: { name: RegExp }) => ({
+      count: async () => Number(advanced && name.test("GPT-6.2 Sol")),
+      waitFor: async () => { if (!name.test("GPT-6.2 Sol")) throw new Error("stale Latest locator"); },
+      getAttribute: async (key: string) => key === "aria-checked" ? String(checked) : "",
+      isEnabled: async () => true,
+      press: async () => { throw new Error("unexpected keyboard activation"); },
+      click: async ({ trial }: { trial?: boolean }) => { if (!trial) checked = true; },
+    }),
+  } } as unknown as Parameters<typeof selectChatGptModelFamily>[0];
+  expect(await selectChatGptModelFamily(menu, "6.2", async () => menu, "low")).toBe(menu);
+  expect(checked).toBeTrue();
+});
