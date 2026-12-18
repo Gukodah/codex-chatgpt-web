@@ -17,12 +17,12 @@ test.each([
   [true, true, false, false, true, false, false],
   [true, false, true, true, false, true, false],
   [true, false, true, false, false, false, true],
-])("browser turns preserve recovery, ordering and final-only tools (owned=%s, tools=%s, multipart=%s, size rejected=%s, retained=%s, SSE=%s, GPT-6 Pro=%s)", async (owned, tools, multipart, sizeRejected, retained, sseRejection, gpt6Pro) => {
+])("browser turns preserve recovery, ordering and final-only tools (owned=%s, tools=%s, multipart=%s, size rejected=%s, retained=%s, SSE=%s, ordinary Luna=%s)", async (owned, tools, multipart, sizeRejected, retained, sseRejection, ordinaryLuna) => {
   const diagnostics = mkdtempSync(join(tmpdir(), "compaction-observation-"));
   const cancellationCase = owned && !tools && !multipart;
-  const effort = gpt6Pro ? "max" : tools ? "xhigh" : "high";
+  const effort = multipart && !ordinaryLuna ? "medium" : "low";
   const finalResponse = cancellationCase ? chatGptBrowserTabClosedError() : new Error("fixture reached final response observation");
-  const capabilities = { localToolsEnabled: tools, solAvailable: true, extraHighAvailable: true, proAvailable: true };
+  const capabilities = { localToolsEnabled: tools, solAvailable: !multipart, extraHighAvailable: false, proAvailable: false };
   const progress = tools ? new ChatGptExternalTurnProgress() : undefined;
   const recoveryCallbacks: unknown[] = [];
   const actions: string[] = [];
@@ -48,9 +48,9 @@ test.each([
     },
     prepareChatSurface: async () => { freshChatPreparations += 1; },
     selectModelAndEffort: async (_page: unknown, model: string, effort: string, _capabilities: unknown,
-      _diagnostic: unknown, trackUsage: boolean, family: string) => {
+      _diagnostic: unknown, trackUsage: boolean, family?: string) => {
       expect(trackUsage).toBe(false);
-      expect(family).toBe(gpt6Pro && effort === "max" ? "6" : "5.6");
+      expect(family).toBe(multipart ? undefined : "6.2");
       actions.push(`effort:${effort}`);
       return resolveChatGptWebModelMode(model, effort, capabilities);
     },
@@ -131,8 +131,8 @@ test.each([
   try {
     const run = worker.runBrowserTurn({
       traceId: "compaction_recovery_fixture",
-      modelId: "gpt-5.6-sol",
-      modelFamily: gpt6Pro ? "6" : "5.6",
+      modelId: multipart ? "gpt-5.6-luna" : "gpt-5.6-sol",
+      modelFamily: multipart ? undefined : "6.2",
       reasoning: effort,
       onSendActivated: () => { activated += 1; },
       capabilities,
@@ -169,7 +169,7 @@ test.each([
           ...(index > 0 ? ["effort:low"] : []), "attach:plain", "send", "observe", "ack",
         ]).flat(),
       ] : []),
-      `effort:${effort}`,
+      ...(ordinaryLuna ? [] : [`effort:${effort}`]),
       tools ? "attach:tools" : "attach:plain", "files", "send", "observe",
     ]);
     expect(sendBudgets).toEqual(Array(multipart ? 6 : 1).fill(180_000));

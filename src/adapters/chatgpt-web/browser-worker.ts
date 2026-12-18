@@ -23,6 +23,7 @@ import {
   legacyChatGptConnectorMigrationMessage,
   LEGACY_CHATGPT_CONNECTOR_NAMES,
 } from "../../config";
+import { CHATGPT_WEB_SOL_INSTANT } from "../../chatgpt-web-models";
 import { CHATGPT_STOPPED_THINKING_LABELS } from "./ui-labels";
 import type { CodexProviderConfig } from "../../types";
 import { parseDataUrl } from "../image";
@@ -4005,7 +4006,8 @@ export class ChatGptBrowserWorker {
         // Smoke owns its model selection; capability inspection only reads the resulting range.
         const activation = await activateChatGptEffortMenu(page, control);
         abortSignal?.throwIfAborted();
-        const selected = await selectChatGptModelFamily(activation, "5.6", () => activateChatGptEffortMenu(page, control));
+        const selected = await selectChatGptModelFamily(activation, CHATGPT_WEB_SOL_INSTANT.modelFamily,
+          () => activateChatGptEffortMenu(page, control), CHATGPT_WEB_SOL_INSTANT.adapterEffort);
         account = await readChatGptEffortCapabilities(selected, { signal: abortSignal });
       } finally {
         await page.keyboard.press("Escape").catch(() => {});
@@ -4015,13 +4017,13 @@ export class ChatGptBrowserWorker {
     // browser-only transport check. Connector setup has its own explicit verification operation.
     const capabilities: ChatGptWebCapabilities = { ...account, localToolsEnabled: false };
     const modelId = account.solAvailable ? CHATGPT_WEB_MODEL_ID : CHATGPT_WEB_LUNA_MODEL_ID;
-    const reasoning = account.solAvailable ? "high" : "low";
+    const reasoning = CHATGPT_WEB_SOL_INSTANT.adapterEffort;
     const mode = resolveChatGptWebModelMode(modelId, reasoning, capabilities);
     const traceId = `smoke_${randomUUID().replaceAll("-", "")}`;
     const response = await this.runBrowserTurn({
       traceId,
       modelId,
-      modelFamily: account.solAvailable ? "5.6" : undefined,
+      modelFamily: account.solAvailable ? CHATGPT_WEB_SOL_INSTANT.modelFamily : undefined,
       reasoning,
       capabilities,
       prepare: async () => ({ text: CHATGPT_SMOKE_TEXT, images: [], release: () => {} }),
@@ -4986,6 +4988,13 @@ export class ChatGptBrowserWorker {
       ? { ...turn.capabilities, localToolsEnabled: true }
       : turn.capabilities;
     const requestedMode = resolveChatGptWebModelMode(turn.modelId, turn.reasoning, browserCapabilities);
+    // Reject unpinned or stale callers before opening a composer, including retries and diagnostics.
+    if (turn.modelId === CHATGPT_WEB_MODEL_ID
+      && (turn.modelFamily !== CHATGPT_WEB_SOL_INSTANT.modelFamily || requestedMode.effort !== CHATGPT_WEB_SOL_INSTANT.adapterEffort)) {
+      throw new ChatGptWebAdapterError("Automatic ChatGPT Web requests require GPT-6.2 Sol Instant.", {
+        status: 400, errorType: "invalid_request_error", code: "model_version_unavailable", retryable: false,
+      });
+    }
     const prepare = reuseConversation ? turn.prepareResume : turn.prepare;
     if (!prepare) throw new Error("The retained ChatGPT conversation has no continuation prompt");
     const prepared = await prepare(transactionId);
@@ -5036,12 +5045,6 @@ export class ChatGptBrowserWorker {
         stages: multipartStages, finalPrompt, estimatedInputTokens, finalMessageTokens,
         maxMessageChars, stageMessageTokens, maxStageMessageTokens, maxStageChars, stagingMode,
       } = checkChatGptWebTransport(prepared, turn.modelId, requestedMode, browserCapabilities, turn.modelFamily, transactionId);
-      // Pro's inert context uploads have always used 5.6 Sol. Pin that existing
-      // transport explicitly now that Latest/GPT-6 uses 6 Sol at lower efforts.
-      // The final answer still selects and verifies the requested Pro family.
-      const stagingFamily = multipartStages && turn.modelFamily === "6"
-        && requestedMode.effort === "max" && stagingMode.effort !== "max"
-        ? "5.6" : turn.modelFamily;
       const deadline = this.config.turnTimeoutMs === undefined
         ? undefined
         : Date.now() + this.config.turnTimeoutMs;
@@ -5219,7 +5222,7 @@ export class ChatGptBrowserWorker {
           browserCapabilities,
           checkpoint => diagnostics.capture(page, checkpoint),
           trackUsage,
-          stagingFamily,
+          turn.modelFamily,
         )
       );
       let mode = await this.runStage(turn.traceId, "effort_selection", browserStageTimeouts.effortSelection, selectStagingMode);

@@ -34,7 +34,7 @@ async function send(body: unknown, config: AppConfig = { ...defaultConfig("full"
   return { response, text, observed, constructions };
 }
 
-test("prediction policy uses Sol 6 Medium, keeps history/schema, and never exposes tools or alters saved preferences", async () => {
+test("prediction policy uses GPT-6.2 Sol Instant, keeps history/schema, and never exposes tools or alters saved preferences", async () => {
   const config = { ...defaultConfig("full"), proAvailable: true, experimentalBiggerContext: true,
     experimentalSkillAttachments: true };
   const before = structuredClone(config);
@@ -43,9 +43,9 @@ test("prediction policy uses Sol 6 Medium, keeps history/schema, and never expos
       input: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "The requested patch is ready." }] }, ...base.input] };
     const { response, text, observed } = await send(body, config);
     expect(response.status).toBe(200);
-    expect(JSON.parse(text)).toMatchObject({ model: "chatgpt-web/gpt-6-sol", status: "completed" });
-    expect(observed!.parsed).toMatchObject({ modelId: "gpt-5.6-sol", _chatgptModelFamily: "6",
-      options: { reasoning: "medium", outputFormat: { schema: base.text.format.schema } } });
+    expect(JSON.parse(text)).toMatchObject({ model: "chatgpt-web/gpt-6.2-sol-instant", status: "completed" });
+    expect(observed!.parsed).toMatchObject({ modelId: "gpt-5.6-sol", _chatgptModelFamily: "6.2",
+      options: { reasoning: "low", outputFormat: { schema: base.text.format.schema } } });
     expect(observed!.parsed.context.messages).toHaveLength(2);
     expect(observed!.parsed.context.tools).toBeUndefined();
     expect(observed!.provider.chatgptWeb).toMatchObject({ localToolsEnabled: false, experimentalBiggerContext: false,
@@ -59,7 +59,7 @@ test("the prediction response also reaches Codex through the normal SSE completi
   expect(response.status).toBe(200);
   const completed = text.split("\n").find(line => line.startsWith('data: {"type":"response.completed"'))!;
   const result = JSON.parse(completed.slice(6)).response;
-  expect(result.model).toBe("chatgpt-web/gpt-6-sol");
+  expect(result.model).toBe("chatgpt-web/gpt-6.2-sol-instant");
   expect(JSON.parse(result.output[0].content[0].text)).toEqual({ suggestion: "Show me the diff." });
 });
 
@@ -99,7 +99,7 @@ test("prompt wording and inherited thread source do not reclassify real user tur
     { "x-codex-turn-metadata": JSON.stringify({ ...metadata, turn_trigger: "user" }) }]) {
     const { response, observed } = await send({ ...base, client_metadata });
     expect(response.status).toBe(200);
-    expect(observed!.parsed).toMatchObject({ _chatgptModelFamily: "6", options: { reasoning: "max" } });
+    expect(observed!.parsed).toMatchObject({ _chatgptModelFamily: "6.2", options: { reasoning: "low" } });
     expect(observed!.provider.chatgptWeb!.localToolsEnabled).toBe(true);
   }
 });

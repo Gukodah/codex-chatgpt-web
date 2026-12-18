@@ -117,9 +117,12 @@ export async function readChatGptEffortCapabilities(
   if (await waitForChatGptEffortRange(activation, timeout, options.signal) === "locked") {
     throw new Error(await chatGptLockedEffortMessage(chatGptLockedEffortPanel(activation.menu)));
   }
-  const { available } = await readChatGptEffortSnapshot(activation.sliderContainer);
+  const { available, selectionLabel } = await readChatGptEffortSnapshot(activation.sliderContainer);
   options.signal?.throwIfAborted();
-  return { solAvailable: true, extraHighAvailable: available[3] === true, proAvailable: available[4] === true };
+  // The five ticks of GPT-6.3 Astra are also present on Plus. Its last tick
+  // cannot establish Pro access or justify advertising a Pro-sized Instant window.
+  const astra = selectionLabel?.startsWith("gpt-6.3-astra") === true;
+  return { solAvailable: true, extraHighAvailable: !astra && available[3] === true, proAvailable: !astra && available[4] === true };
 }
 
 export async function detectChatGptAccountCapabilities(

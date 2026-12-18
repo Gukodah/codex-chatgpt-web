@@ -77,7 +77,7 @@ test("Bigger Context waits for startup and route recovery without invalidating h
     let startupSettled = false;
     const calls = [];
     const handlers = new Map();
-    const config = { mode: "full", experimentalBiggerContext: false };
+    const config = { mode: "full", solAvailable: false, experimentalBiggerContext: false };
     const state = { coreSetupComplete: true, codexCatalogVerified: true };
     const stateStore = { read: () => state, update: patch => Object.assign(state, patch) };
     const logger = { info() {}, error() {} };
@@ -709,7 +709,9 @@ test("fresh-conversation snapshot uses runtime configuration and mode switching 
   assert.equal((await snapshot()).state.experimentalFreshConversationPerTurn, false);
   assert.equal((await snapshot()).state.biggerContextAvailable, false);
   config.solAvailable = true;
-  assert.equal((await snapshot()).state.biggerContextAvailable, true);
+  config.experimentalBiggerContext = true;
+  assert.equal((await snapshot()).state.biggerContextAvailable, false);
+  assert.equal((await snapshot()).state.experimentalBiggerContext, false);
   config.solAvailable = false;
   assert.equal((await snapshot()).state.biggerContextAvailable, true);
 });

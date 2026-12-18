@@ -160,8 +160,8 @@ export function parseChatGptModelAnnouncement(text: string): {
 }
 
 /** Read model evidence only from the slider's own active picker. */
-export async function readChatGptModelAnnouncements(slider: Locator): Promise<string[]> {
-  return slider.evaluate(element => {
+export async function readChatGptModelAnnouncements(slider: Locator, requiredLabel?: string): Promise<string[]> {
+  return slider.evaluate((element, expected) => {
     const doc = element.ownerDocument;
     const descriptions = (element.closest('[role="menuitem"]')?.getAttribute("aria-describedby") ?? "")
       .split(/\s+/).filter(Boolean).map(id => doc.getElementById(id)?.textContent ?? "");
@@ -182,6 +182,10 @@ export async function readChatGptModelAnnouncements(slider: Locator): Promise<st
     if (headers.length > 1) throw new Error("ChatGPT model picker exposes multiple active model headers");
     if (headers.length === 1) {
       const content = headers[0]!.querySelector("[data-menu-row-content]") ?? headers[0]!;
+      // December 17: Astra Light and Sol Instant both occupy position zero.
+      // When present, the active header's machine label must agree with its visible text.
+      const labels = [...content.querySelectorAll("[data-model-selection-label]")].filter(rendered);
+      if (expected && labels.some(label => label.getAttribute("data-model-selection-label") !== expected)) return [];
       const words: string[] = [];
       const walker = doc.createTreeWalker(content, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -193,7 +197,7 @@ export async function readChatGptModelAnnouncements(slider: Locator): Promise<st
       descriptions.push(words.join(" "));
     }
     return descriptions;
-  });
+  }, requiredLabel);
 }
 
 export interface ChatGptEffortSliderState {
@@ -412,7 +416,7 @@ export function parseChatGptEffortSliderState(
 export async function readChatGptEffortSnapshot(
   sliderContainer: Locator,
   timeoutMs = 1_000,
-): Promise<ChatGptEffortSliderState & { available: boolean[] }> {
+): Promise<ChatGptEffortSliderState & { available: boolean[]; selectionLabel?: string }> {
   const deadline = Date.now() + timeoutMs;
   do {
     // Read the range, selection and locks in one DOM revision. Separate Playwright
@@ -423,6 +427,9 @@ export async function readChatGptEffortSnapshot(
       const power = container.hasAttribute("data-model-picker-power-slider")
         && Boolean(container.querySelector('[data-orientation="horizontal"][aria-disabled="false"]'));
       return {
+        selectionLabel: container.closest('[role="menu"]')
+          ?.querySelector('[data-model-picker-view-toggle="true"] [data-model-selection-label]')
+          ?.getAttribute("data-model-selection-label") ?? undefined,
         min: slider?.getAttribute("aria-valuemin") ?? null,
         max: slider?.getAttribute("aria-valuemax") ?? null,
         value: slider?.getAttribute("aria-valuenow") ?? null,
@@ -434,7 +441,7 @@ export async function readChatGptEffortSnapshot(
     if (!state) throw new Error("ChatGPT effort slider exposed an invalid ARIA range");
     if (snapshot.locks.some(lock => lock !== "true" && lock !== "false")) break;
     if (snapshot.locks.length === state.max - state.min + 1) {
-      return { ...state, available: snapshot.locks.map(lock => lock === "false") };
+      return { ...state, available: snapshot.locks.map(lock => lock === "false"), selectionLabel: snapshot.selectionLabel };
     }
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 50));

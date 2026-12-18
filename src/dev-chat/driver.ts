@@ -8,6 +8,7 @@ import { RemoteTurnBroker, type TurnBrokerOwner } from "../adapters/chatgpt-web/
 import {
   CHATGPT_LUNA_BROWSER_INPUT_TOKEN_BUDGET,
   CHATGPT_WEB_LUNA_BACKEND_MODEL,
+  CHATGPT_WEB_SOL_INSTANT,
   requireChatGptWebModelRoute,
   resolveChatGptWebContextLimits,
 } from "../chatgpt-web-models";
@@ -355,7 +356,7 @@ function usageOf(response: ResponsesEnvelope): DevChatUsage {
 
 export function defaultDevChatModel(config: AppConfig): DevChatModel {
   if (config.browserInteractionMode === "manual") return "chatgpt-web/zero-risk";
-  return config.solAvailable ? "chatgpt-web/gpt-5.6-sol-instant" : "chatgpt-web/gpt-5.6-luna";
+  return config.solAvailable ? CHATGPT_WEB_SOL_INSTANT.slug : "chatgpt-web/gpt-5.6-luna";
 }
 
 function isLunaDevChatModel(model: DevChatModel): boolean {
@@ -400,7 +401,7 @@ export function createLauncherDevAdapter(
       experimentalSkillAttachments: config.experimentalSkillAttachments,
       experimentalFreshConversationPerTurn: config.experimentalFreshConversationPerTurn,
       useTemporaryChats: config.useTemporaryChats,
-      ...(config.experimentalBiggerContext
+      ...(!config.solAvailable && config.experimentalBiggerContext
         ? { experimentalBiggerContext: true }
         : {}),
     },

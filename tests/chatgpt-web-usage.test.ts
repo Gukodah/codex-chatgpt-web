@@ -151,7 +151,7 @@ test("GPT-6 compaction respects the selected account and effort", () => {
         expect(estimateChatGptWebUsage(parsed, { answer: "summary" }, caps, true))
           .toEqual(estimateChatGptWebUsage(parsed, { answer: "summary" }, caps, false));
         expect(() => compileChatGptWebPrompt(parsed, caps, undefined, { experimentalMultipartParts: 6 }))
-          .toThrow("GPT-6 Instant uses standard context");
+          .toThrow("GPT-6.2 Sol Instant uses standard context");
       }
     }
   }

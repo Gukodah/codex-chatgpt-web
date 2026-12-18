@@ -8,13 +8,12 @@ import { parseRequest } from "../src/responses/parser";
 import { encodeCompactionSummary } from "../src/responses/compaction";
 
 const model = "chatgpt-web/high";
-const capabilities = { localToolsEnabled: true, solAvailable: true, extraHighAvailable: true, proAvailable: true };
 
 for (const format of ["v1", "v2"] as const) {
   for (const kind of ["goal", "delegation"] as const) {
     for (const steering of [false, true]) {
-      test(`${format} restores dropped ${kind} to model context, preserving later steering=${steering}`, async () => {
-        const turn = `turn_${format}_${kind}_${steering}`;
+      test.each([false, true])(`${format} restores dropped ${kind} to model context, preserving later steering=${steering}, Luna=%s`, async luna => {
+        const turn = `turn_${format}_${kind}_${steering}_${luna}`;
         const metadata = { thread_id: `thread_${turn}`, turn_id: turn };
         const human = { type: "message", role: "user", id: "msg_human", content: [{ type: "input_text", text: "Report the goal status only." }],
           internal_chat_message_metadata_passthrough: { turn_id: "earlier", content_item_kinds: ["user.text"] } };
@@ -26,9 +25,10 @@ for (const format of ["v1", "v2"] as const) {
             internal_chat_message_metadata_passthrough: { turn_id: turn, content_item_kinds: ["goal.internal_context"] } }
           : { type: "function_call_output", id: "fco_task", name: "send_message_to_thread", namespace: "codex_app",
             output: taskText, internal_chat_message_metadata_passthrough: { turn_id: turn } };
-        const body = { model, stream: false, input: [human, task],
+        const body = { model: luna ? "chatgpt-web/gpt-5.6-luna" : model, stream: false, input: [human, task],
           client_metadata: { "x-codex-turn-metadata": JSON.stringify(metadata) } };
-        const config = defaultConfig("full");
+        const config = { ...defaultConfig("full"), solAvailable: !luna, experimentalBiggerContext: luna };
+        const capabilities = { localToolsEnabled: true, solAvailable: !luna, extraHighAvailable: false, proAvailable: false };
         const compactFactory = () => ({ name: "task-context-compactor", async runTurn(_p: any, _i: any, emit: any) {
           emit({ type: "text_delta", text: "The earlier status check is complete. Continue implementation.", phase: "final_answer" });
           emit({ type: "done", stopReason: "stop", endTurn: true });
@@ -49,21 +49,20 @@ for (const format of ["v1", "v2"] as const) {
         const response = await responseRequest(new Request("http://127.0.0.1/v1/responses", { method: "POST",
           body: JSON.stringify({ ...body, input }) }), config, () => ({ name: "model-context-observer", async runTurn(parsed: any, _i: any, emit: any) {
             const before = JSON.stringify(parsed.context.messages);
-            for (const experimentalMultipartParts of [undefined, 2] as const) {
-              const prompt = compileChatGptWebPrompt(parsed, capabilities, "turn_12345678901234567890123456789012", { experimentalMultipartParts });
-              const match = prompt.text.match(/<codex_context_json>\n([^\n]+)\n<\/codex_context_json>/);
-              const messages = prompt.multipart ? prompt.multipart.parts.flatMap(part => JSON.parse(part).records)
-                .filter(record => record.kind === "message").map(record => record.message)
-                : JSON.parse(match![1]!).messages;
-              const tasks = messages.filter((m: any) => m.content === taskText);
-              if (steering) {
-                expect(tasks).toHaveLength(0);
-                expect(messages.some((m: any) => m.content === "Stop and report the new steering request.")).toBe(true);
-              } else {
-                expect(tasks).toHaveLength(1);
-                expect(tasks[0].role).toBe(kind === "goal" ? "user" : "agent_message");
-                expect(messages.indexOf(tasks[0])).toBeLessThan(messages.findIndex((m: any) => m.content === "LATEST_TOOL_RESULT"));
-              }
+            const prompt = compileChatGptWebPrompt(parsed, capabilities, "turn_12345678901234567890123456789012",
+              { experimentalMultipartParts: luna ? 2 : undefined });
+            const match = prompt.text.match(/<codex_context_json>\n([^\n]+)\n<\/codex_context_json>/);
+            const messages = prompt.multipart ? prompt.multipart.parts.flatMap(part => JSON.parse(part).records)
+              .filter(record => record.kind === "message").map(record => record.message)
+              : JSON.parse(match![1]!).messages;
+            const tasks = messages.filter((m: any) => m.content === taskText);
+            if (steering) {
+              expect(tasks).toHaveLength(0);
+              expect(messages.some((m: any) => m.content === "Stop and report the new steering request.")).toBe(true);
+            } else {
+              expect(tasks).toHaveLength(1);
+              expect(tasks[0].role).toBe(kind === "goal" ? "user" : "agent_message");
+              expect(messages.indexOf(tasks[0])).toBeLessThan(messages.findIndex((m: any) => m.content === "LATEST_TOOL_RESULT"));
             }
             expect(JSON.stringify(parsed.context.messages)).toBe(before);
             emit({ type: "text_delta", text: "Observed model-facing context", phase: "final_answer" });

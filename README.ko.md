@@ -3,13 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-arm64.dmg"><img src="assets/readme/download-macos.svg" width="224" height="64" alt="macOS · Apple silicon"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-linux-x64.AppImage"><img src="assets/readme/download-linux.svg" width="224" height="64" alt="Linux · x64"></a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.7/codex-web-gpt-6.2.7-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-x64.dmg">macOS Intel</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">모든 릴리스</a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">모든 릴리스</a>
 </p>
 
 <p align="center">
@@ -24,7 +22,7 @@
   <a href="#get-started">시작하기</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases">업데이트</a> · <a href="docs/architecture.md">아키텍처</a> · <a href="TROUBLESHOOTING.md">문제 해결</a>
 </p>
 
-Codex의 네이티브 모델 선택기에서 Pro를 포함해 계정에 제공되는 ChatGPT Web 모델을 사용하세요. 메시지는 로그인된 ChatGPT Web 세션을 통해 전송되며 해당 계정에 적용되는 사용 한도를 따릅니다. 기존 인터페이스, 작업, 이미지, 스트리밍은 그대로 유지됩니다.
+Codex의 모델 선택기에서 ChatGPT Web을 사용하세요. 로그인한 ChatGPT 계정의 사용 한도가 적용됩니다.
 
 Full harness 모드는 MCP를 통해 ChatGPT를 현재 작업의 파일, 터미널, 도구 및 승인 절차에 연결합니다. 대화는 Codex 작업에 계속 연결되어 있으므로 컨텍스트가 늘어나도 작업을 이어갈 수 있습니다.
 
@@ -32,11 +30,11 @@ Full harness 모드는 MCP를 통해 ChatGPT를 현재 작업의 파일, 터미�
 
 ## 시작하기
 
-**사용 가능한 모델:** Free/Go → **Luna / Think**. 추론 설정이 있는 계정 → **Instant–High**, 계정에서 제공되는 경우 **Extra High** 및 **Pro**. 런처가 계정에서 사용할 수 있는 모델을 감지합니다.
+모델 선택기가 있는 계정의 자동 모드에는 **GPT-6.2 Sol Instant (Web)**만 표시됩니다. Luna 전용 계정에서는 Luna와 Think를 계속 사용할 수 있습니다.
 
 1. **런처 설치**: 위에서 운영체제에 맞는 다운로드 버튼을 선택하세요.
 2. **ChatGPT 로그인**: 내장 브라우저에서 로그인하고 브라우저 smoke test를 실행하세요.
-3. **모델 설치**: Codex를 한 번 다시 시작한 뒤 **ChatGPT Web — …** 모델을 선택하세요.
+3. **모델 설치** 후 Codex를 다시 시작하고 **GPT-6.2 Sol Instant (Web)**을 선택하세요.
 4. **도구를 사용해 개발하려면**: 런처의 **MCP**를 열고 아래의 Full harness 설정을 완료하세요.
 
 브라우저와 런타임이 앱에 포함되어 있습니다. Chrome, Node, Bun을 따로 설치할 필요가 없습니다.
@@ -45,12 +43,6 @@ Full harness 모드는 MCP를 통해 ChatGPT를 현재 작업의 파일, 터미�
 <summary><strong>터미널 설치, 업데이트 및 복구</strong></summary>
 
 업데이트 전에 런처를 종료하세요. 아래 설치 프로그램은 플랫폼과 아키텍처를 선택하고 공개된 체크섬을 검증하며 ChatGPT 프로필과 런처 설정을 보존합니다.
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh
-```
 
 **Windows PowerShell**
 
@@ -65,7 +57,7 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 
 <a id="modes"></a>
 
-자동 모드는 추론 선택기가 없는 계정에 Luna/Think를 제공합니다. 그 외에는 Instant–High를 제공하고, Extra High와 Pro는 각각 계정에서 사용 가능한 경우에 표시됩니다.
+자동 모드는 전송 전에 모델과 추론 수준을 확인합니다. GPT-6.2 Sol Instant를 확인할 수 없으면 메시지를 보내지 않습니다.
 
 | 모드 | 메시지 전송 | 로컬 Codex 도구 |
 | --- | --- | --- |
@@ -73,7 +65,9 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 | **Full harness (With Automation)** | 자동 | MCP를 통해 사용 |
 | **Zero Risk** | 직접 붙여넣고 전송 | 별도 MCP 커넥터를 통해 사용 |
 
-Zero Risk는 ChatGPT 페이지를 읽거나 조작하지 않습니다. 모델과 `Codex Zero Risk` 커넥터를 직접 선택하고, 준비된 프롬프트를 붙여넣어 전송한 다음 런처에서 **Sent**를 확인하세요. 이름이 **(Web)** 으로 끝나는 자동 모델은 Codex에서 지원하는 Effort를 선택할 수 있습니다. 각 컨텍스트 한도를 유지하기 위해 Instant와 각 Pro 버전은 별도 항목으로 제공됩니다. 기존 작업에 저장된 이전 모델 항목은 원래의 고정 모드를 유지합니다.
+Zero Risk는 ChatGPT 페이지를 읽거나 조작하지 않습니다. 모델과 `Codex Zero Risk` 커넥터를 직접 선택하고, 준비된 프롬프트를 붙여넣어 전송한 다음 런처에서 **Sent**를 확인하세요.
+
+기존 Sol 또는 Pro 웹 작업과 메시지 제안, 컨텍스트 압축에도 GPT-6.2 Sol Instant를 사용합니다. Codex 기본 모델의 설정은 유지됩니다.
 
 <a id="full-harness"></a>
 
@@ -89,11 +83,7 @@ inbound 포트를 열거나 라우터 포트 포워딩을 설정할 필요가 �
 > [!NOTE]
 > **Limits**
 >
-> GPT-5.6 Sol Pro 및 GPT-6 Astra의 현재 ChatGPT 메시지 허용량은
-> [Limits](https://github.com/miuuyy/codex-chatgpt-web/discussions/309)를 참고하세요.
-> 컨텍스트 한도는 계정 유형과 선택한 effort에 따라 달라집니다. Plus의 Medium/High는 실측
-> 90,000-token 창을 사용하며, 실험적 3× context를 활성화하면 최대 270,000 tokens까지 확장됩니다.
-> 모든 경우에 네이티브 Codex compaction이 지원됩니다.
+> GPT-6.2 Sol Instant는 표준 컨텍스트를 사용합니다. 계정 사용 한도는 ChatGPT에서 정합니다.
 
 1. 필수 설정을 완료하고 **MCP**를 연 다음 Tunnel과 일반 API 키를 생성하고
    **하네스 연결**을 누릅니다.

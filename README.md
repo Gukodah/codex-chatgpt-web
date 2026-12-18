@@ -3,13 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-arm64.dmg"><img src="assets/readme/download-macos.svg" width="224" height="64" alt="macOS · Apple silicon"></a>&nbsp;
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-linux-x64.AppImage"><img src="assets/readme/download-linux.svg" width="224" height="64" alt="Linux · x64"></a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.7/codex-web-gpt-6.2.7-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.6/codex-web-gpt-6.2.6-mac-x64.dmg">macOS Intel</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">All releases</a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/latest">All releases</a>
 </p>
 
 <p align="center">
@@ -24,7 +22,7 @@
   <a href="#get-started">Get started</a> · <a href="https://github.com/Gukodah/codex-chatgpt-web/releases">What’s new</a> · <a href="docs/architecture.md">Architecture</a> · <a href="TROUBLESHOOTING.md">Troubleshooting</a>
 </p>
 
-Use the ChatGPT Web models available on your account, including Pro, from Codex’s native model picker. Messages run through your signed-in ChatGPT Web session and are subject to the limits applied to that account. Keep the same interface, tasks, images, and streaming.
+Use ChatGPT Web from the native Codex model picker. Messages run through your signed-in session and remain subject to your account limits.
 
 Full harness mode connects ChatGPT to the current task’s files, terminal, tools, and approvals through MCP. Conversations stay tied to your Codex task, so you can keep working as the context grows.
 
@@ -32,11 +30,11 @@ Full harness mode connects ChatGPT to the current task’s files, terminal, tool
 
 ## Get started
 
-**Available models:** Free/Go → **Luna / Think**. Paid accounts → **GPT-6.2 Sol**, **GPT-6 Sol**, and **GPT-5.6 Sol**, with **Instant–High**, plus **Extra High** and **Pro** when available. Each version has its own entry; existing chats keep their selected version. Availability depends on your account and workspace.
+Automatic mode offers **GPT-6.2 Sol Instant (Web)** on accounts with a model picker. Luna-only accounts keep Luna and Think.
 
 1. **Install the launcher** using the download for your system above.
 2. **Sign in to ChatGPT** in the embedded browser and run the browser smoke test.
-3. **Install models** and restart Codex once. In automatic mode, choose a model ending in **(Web)**. Pro versions have separate entries; Sol reasoning is selected through Effort. Zero Risk keeps its dedicated entry.
+3. **Install models**, restart Codex and select **GPT-6.2 Sol Instant (Web)**. Zero Risk keeps its dedicated entry.
 4. **For coding with tools**, open **MCP** in the launcher and complete the Full harness setup below.
 
 The app includes its browser and runtime. No separate Chrome, Node, or Bun installation is needed.
@@ -45,12 +43,6 @@ The app includes its browser and runtime. No separate Chrome, Node, or Bun insta
 <summary><strong>Terminal install, updates & repair</strong></summary>
 
 Quit the launcher before updating. These installers select the platform and architecture, verify the published checksums, and preserve your ChatGPT profile and launcher settings.
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh
-```
 
 **Windows PowerShell**
 
@@ -65,7 +57,7 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 
 <a id="modes"></a>
 
-Automatic modes offer Luna/Think when the account has no reasoning selector; otherwise Instant–High, with Extra High and Pro available independently when exposed by the account.
+Automatic mode checks the selected family and effort before each submission. If ChatGPT cannot confirm GPT-6.2 Sol Instant, the prompt stays unsent.
 
 | Mode | Sending messages | Local Codex tools |
 | --- | --- | --- |
@@ -73,7 +65,9 @@ Automatic modes offer Luna/Think when the account has no reasoning selector; oth
 | **Full harness (With Automation)** | Automatic | Yes, through MCP |
 | **Zero Risk** | Paste and send manually | Yes, through a separate MCP connector |
 
-Zero Risk does not read or operate the ChatGPT page. Choose the model and `Codex Zero Risk` connector yourself, paste and send the prepared prompt, then confirm **Sent** in the launcher. Automatic models ending in **(Web)** expose their supported Effort choices in Codex. Instant and each Pro version have separate entries to preserve their context budgets; older saved model entries keep their original fixed mode.
+Zero Risk does not read or operate the ChatGPT page. Choose the model and `Codex Zero Risk` connector yourself, paste and send the prepared prompt, then confirm **Sent** in the launcher.
+
+Saved Web tasks that used other Sol or Pro entries now run on GPT-6.2 Sol Instant. Suggestions and compaction use the same model. Native Codex models keep their own settings.
 
 <a id="full-harness"></a>
 
@@ -91,16 +85,7 @@ The launcher's **MCP** page guides the complete setup. For the exact clicks, see
 
 > **Limits**
 >
-> See [Limits](https://github.com/miuuyy/codex-chatgpt-web/discussions/309) for the current
-> ChatGPT message allowances for **GPT-5.6 Sol Pro** and **GPT-6 Astra**. Context limits depend on
-> the account type and selected effort. Plus Medium/High uses a measured 90,000-token window.
-> GPT-5.6 supports up to 270,000 tokens with experimental **3× context** enabled, with native
-> Codex compaction supported throughout.
->
-> GPT-6 Sol supports Bigger Context at Medium, High and available Extra High: **120,000 tokens
-> on Plus**, with compaction at **110,000**, and **240,000 on Pro**, with compaction at **220,000**.
-> GPT-6 Instant uses standard context.
-> GPT-5.6 and GPT-6 Pro keep their existing Bigger Context limits.
+> GPT-6.2 Sol Instant uses standard context even if Bigger Context was previously enabled. The bridge allows 41,000 tokens and compacts at 32,000 by default. With confirmed Pro access the limits are 111,193 and 95,000 tokens. ChatGPT sets account usage limits.
 
 1. Finish the required setup, open **MCP**, create the Tunnel and regular API key, then press
    **Connect harness**.

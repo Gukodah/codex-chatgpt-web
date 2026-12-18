@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readChatGptModelAnnouncements } from "../src/chatgpt-ui/model-picker";
 import { chatGptModelFamilyMatches, selectChatGptModelFamily } from "../src/adapters/chatgpt-web/model-selection";
 import { chatGptUsageModelFromAnnouncements } from "../src/adapters/chatgpt-web/limits";
 
@@ -163,5 +164,32 @@ test("GPT-5.6 row accepts the observed retirement notice without weakening exact
     const selection = selectChatGptModelFamily(menu, "5.6", async () => menu, "high");
     if (accepted) expect(await selection).toBe(menu);
     else await expect(selection).rejects.toThrow("could not be selected and verified");
+  }
+});
+
+test("the first position on Astra cannot be mistaken for GPT-6.2 Sol Instant", () => {
+  expect(chatGptModelFamilyMatches(["Instant, 1 of 4.", "6.2 Sol Instant"], "6.2", "low")).toBeTrue();
+  for (const descriptions of [
+    ["Light, 1 of 5.", "6.3 Astra Light"], ["Light, 1 of 5.", "6.2 Sol Instant"],
+    ["Instant, 1 of 4."], ["6.2 Sol Medium"], ["6.2 Sol High"], ["6.2 Astra Instant"],
+    ["6.2 Sol Instant", "6.3 Astra Light"],
+  ]) expect(chatGptModelFamilyMatches(descriptions, "6.2", "low")).toBeFalse();
+});
+
+test("a conflicting active header identifier vetoes the visible Instant label", async () => {
+  const { createDocument } = require("@mixmark-io/domino") as { createDocument(html: string): Document };
+  const document = createDocument(`<div role="menu">
+    <div data-model-picker-view-toggle="true"><span data-model-selection-label="gpt-6.3-astra-wm">6.2 Sol</span> Instant</div>
+    <div role="menuitem"><span role="slider"></span></div>
+  </div>`);
+  const element = document.querySelector('[role="slider"]')!;
+  const previous = globalThis.getComputedStyle;
+  try {
+    globalThis.getComputedStyle = () => ({} as CSSStyleDeclaration);
+    const slider = { evaluate: (read: (element: Element, expected: string) => string[], expected: string) => read(element, expected) };
+    expect(await readChatGptModelAnnouncements(slider as never, "gpt-6-2-instant")).toEqual([]);
+  } finally {
+    if (previous) globalThis.getComputedStyle = previous;
+    else Reflect.deleteProperty(globalThis, "getComputedStyle");
   }
 });
