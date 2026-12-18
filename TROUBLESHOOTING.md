@@ -52,13 +52,9 @@ If the models still do not appear:
 A green step 3 followed by a browser-turn error means installation succeeded. Repeating step 3 will
 not repair an unrelated ChatGPT browser or model-turn failure.
 
-If Codex offers **only Luna (Web)** while the launcher's ChatGPT browser shows a paid model picker,
-the saved account capabilities may be wrong. The October 29 control change caused this in v6.1.15
-(#924, #932), including the subsequent Think-button timeout. Once the picker fix is installed, use
-**Setup → Install into Codex → Reinstall** to refresh those capabilities, then fully restart Codex.
-The launcher now requires a recognized model picker or Luna/Think control before saving this
-result. If neither is recognized, report the setup error with a safe log; do not force Luna to run
-under a different selected model.
+If Codex still offers **Luna (Web)**, use **Setup → Install into Codex → Reinstall** to refresh the
+catalog and restart Codex. Automatic mode requires **GPT-6.2 Sol Instant**. An account without
+a model picker cannot use this mode.
 
 ### Windows: Cannot bind the local port (EACCES)
 
@@ -212,18 +208,14 @@ mean that the ChatGPT UI did not expose a structure the bridge can safely prove.
 4. If the same structural error remains, do not keep retrying. Export a safe log and open a focused
    bug report; ChatGPT UI drift must be fixed against the observed DOM, not guessed around.
 
-Free and Go accounts normally expose Luna and Think without the paid-account effort selector. A
-missing paid selector on those accounts is not itself a sign-in failure.
-Luna and Think use rolling summaries with **Settings → Bigger Context** off. Experimental Bigger
-Context keeps the task conversation and sends large histories in parts. If earlier details
-are lost in long Free-account chats, turn Bigger Context off and restart Codex.
+The merged picker can show **Default** with a closed button labeled **Instant**. Open it and
+check for **6.2 Sol** and **Instant** at the first position. A different model can also occupy
+the first position. The bridge checks the model and effort again before submission.
 
-## A single message is too large for Bigger Context
+## A single message is too large for Instant
 
-`No ChatGPT effort available to this account can carry a Bigger Context stage` is a local
-preflight rejection, before that message is sent to ChatGPT. Bigger Context distributes complete
-messages and tool results across stages; it does not split an individual message or JSON record.
-Increasing the advertised context window or the compaction threshold does not enlarge a stage.
+GPT-6.2 Sol Instant uses standard context. A saved Bigger Context preference cannot increase
+its message limit.
 
 Keep the context limits supplied by the launcher. Split large inputs into smaller messages before
 submission, or put source material in files and ask Codex to read the relevant sections. Keep
@@ -468,7 +460,6 @@ max_concurrent_threads_per_session = 1
 If the table already exists, add or change only the key; do not create a second `[agents]` table.
 If it contains `max_threads`, replace that old name with `max_concurrent_threads_per_session`;
 do not keep both. Codex treats them as aliases and may reject the configuration as a duplicate field.
-Bigger Context can make one turn larger and longer, but does not increase safe account concurrency.
 
 ## Images from earlier turns are attached again
 

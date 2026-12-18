@@ -272,7 +272,7 @@ test("a transient effort control cannot establish either paid or Luna capabiliti
   expect(visibilityReads).toBe(2);
 });
 
-function reasoningPicker(options: { selectionLabel?: string; max?: string; locks?: Array<string | null>; delay?: number; missing?: boolean; loseSelectionOnClose?: boolean; power?: boolean; disabled?: string; staleAttributeMax?: string; maxAfterClose?: string; locksAfterClose?: Array<string | null> } = {}) {
+function reasoningPicker(options: { merged?: boolean; selectionLabel?: string; max?: string; locks?: Array<string | null>; delay?: number; missing?: boolean; loseSelectionOnClose?: boolean; power?: boolean; disabled?: string; staleAttributeMax?: string; maxAfterClose?: string; locksAfterClose?: Array<string | null> } = {}) {
   let value = 0;
   let opened = true;
   let closedOnce = false;
@@ -302,7 +302,7 @@ function reasoningPicker(options: { selectionLabel?: string; max?: string; locks
       // ticks have data-selected. Its fourth position is a locked Pro upsell.
       const locks = (closedOnce ? options.locksAfterClose : undefined) ?? options.locks ?? Array.from({ length: Number(max()) + 1 }, () => "false");
       const attribute = options.power ? "data-model-picker-power-slider" : "data-model-reasoning-effort-slider";
-      const document = createDocument(`<div role="menu">
+      const document = createDocument(`<div role="menu" data-merged-picker="${options.merged ?? false}">
         <div data-model-picker-view-toggle="true"><span data-model-selection-label="${options.selectionLabel ?? ""}"></span></div>
         <div ${attribute}>
         <span data-locked="false" data-orientation="horizontal" aria-disabled="${options.disabled ?? "false"}"><span>${locks.map((lock, index) =>
@@ -399,6 +399,12 @@ test("the four-step browser range keeps Extra High available when Pro is unavail
 
 test("a five-position Astra slider is not evidence of Pro context on Plus", async () => {
   const fixture = reasoningPicker({ max: "4", power: true, selectionLabel: "gpt-6.3-astra-wm" });
+  await expect(detectChatGptAccountCapabilities(fixture.page as never))
+    .resolves.toEqual({ solAvailable: true, extraHighAvailable: false, proAvailable: false });
+});
+
+test("the merged Default picker on Plus does not imply Pro or Extra High access", async () => {
+  const fixture = reasoningPicker({ max: "4", power: true, merged: true, selectionLabel: "gpt-6-2" });
   await expect(detectChatGptAccountCapabilities(fixture.page as never))
     .resolves.toEqual({ solAvailable: true, extraHighAvailable: false, proAvailable: false });
 });

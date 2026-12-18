@@ -59,7 +59,8 @@ test("launcher activity follows actual send callbacks and current-turn tool coun
       },
     });
     await expect(worker.runExclusive({
-      traceId: "activity-fixture", capabilities: { localToolsEnabled: true },
+      traceId: "activity-fixture", modelId: "gpt-5.6-sol", modelFamily: "6.2", reasoning: "low",
+      capabilities: { localToolsEnabled: true, solAvailable: true },
       externalProgress: { snapshot: () => ({ activeToolCalls }) },
       onSendActivated: () => { activated++; }, onSubmitted: () => { submitted++; },
     })).resolves.toBe("done");
@@ -86,7 +87,8 @@ test("a blocked sign-in replaces an opaque navigation abort with a non-retryable
       config: { browserHost: "launcher", browserHostDescriptorPath: descriptor },
       runBrowserTurn: async () => { throw new Error("page.goto: net::ERR_ABORTED"); },
     });
-    const turn = { traceId: "auth-redirect", capabilities: { localToolsEnabled: false } };
+    const turn = { traceId: "auth-redirect", modelId: "gpt-5.6-sol", modelFamily: "6.2", reasoning: "low",
+      capabilities: { localToolsEnabled: false, solAvailable: true } };
     await expect(worker.runExclusive(turn)).rejects.toMatchObject({
       status: 401, code: "chatgpt_sign_in_required", retryable: false,
     });

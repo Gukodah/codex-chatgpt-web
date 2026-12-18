@@ -21,14 +21,8 @@ test("doctor warns about saved compaction overrides without changing Codex setti
     expect(check('model="chatgpt-web/gpt-6-sol"\nmodel_auto_compact_token_limit=150_000\n')[0])
       .toMatchObject({ status: "warning", id: "codex-compaction" });
     expect(check('model="chatgpt-web/gpt-6-sol"\nmodel_auto_compact_token_limit=32_000\n')).toEqual([]);
-    // A low window override can make a threshold unsafe even for the large Luna rolling window.
-    const luna = { ...config, solAvailable: false, proAvailable: false };
-    expect(check('model="chatgpt-web/gpt-5.6-luna"\nmodel_context_window=59640\nmodel_auto_compact_token_limit=150000', luna)[0]?.detail)
-      .toContain("59640 tokens");
-    expect(check('model="chatgpt-web/gpt-5.6-luna"\nmodel_auto_compact_token_limit=150000', luna)).toEqual([]);
-    expect(check('model="chatgpt-web/gpt-5.6-luna"\nmodel_auto_compact_token_limit=150000', { ...luna, experimentalBiggerContext: true })[0]?.detail)
-      .toContain("59424 tokens");
-    expect(check('model="chatgpt-web/gpt-5.6-luna"\nmodel_auto_compact_token_limit=42000', { ...luna, experimentalBiggerContext: true })).toEqual([]);
+    expect(check('model="chatgpt-web/gpt-6.2-sol-instant"\nmodel_context_window=16000\nmodel_auto_compact_token_limit=32000')[0]?.detail)
+      .toContain("16000 tokens");
     expect(check('profile="web"\nmodel_auto_compact_token_limit=150000\n[profiles.web]\nmodel="chatgpt-web/gpt-6-sol"\nmodel_auto_compact_token_limit=32000')).toEqual([]);
     expect(check('profile="web"\n[profiles.web]\nmodel="chatgpt-web/gpt-6-sol"\nmodel_auto_compact_token_limit=150000')[0]?.detail)
       .toContain('default profile "web"');

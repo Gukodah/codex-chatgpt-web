@@ -30,7 +30,7 @@ Full harness mode connects ChatGPT to the current task’s files, terminal, tool
 
 ## Get started
 
-Automatic mode offers **GPT-6.2 Sol Instant (Web)** on accounts with a model picker. Luna-only accounts keep Luna and Think.
+Automatic mode offers **GPT-6.2 Sol Instant (Web)** on accounts with a model picker. If the selector is unavailable, Automatic mode cannot send messages.
 
 1. **Install the launcher** using the download for your system above.
 2. **Sign in to ChatGPT** in the embedded browser and run the browser smoke test.
@@ -57,7 +57,7 @@ irm https://github.com/Gukodah/codex-chatgpt-web/releases/latest/download/instal
 
 <a id="modes"></a>
 
-Automatic mode checks the selected family and effort before each submission. If ChatGPT cannot confirm GPT-6.2 Sol Instant, the prompt stays unsent.
+Automatic mode checks the selected family and effort before each submission. ChatGPT may shorten the button to **Instant** and mark **Default** after the picker closes. The bridge reopens the menu and checks the model identifier, **6.2 Sol** header, Instant status and slider position together. If verification fails, the prompt stays unsent.
 
 | Mode | Sending messages | Local Codex tools |
 | --- | --- | --- |

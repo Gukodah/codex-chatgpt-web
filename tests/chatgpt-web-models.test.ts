@@ -4,11 +4,7 @@ import {
   availableChatGptWebModelRoutes,
   CHATGPT_WEB_BACKEND_MODEL,
   CHATGPT_WEB_LUNA_BACKEND_MODEL,
-  CHATGPT_WEB_LUNA_MODEL_ROUTE,
-  CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE,
   CHATGPT_WEB_LEGACY_MODEL_ROUTES,
-  CHATGPT_WEB_LUNA_MODEL_ROUTES,
-  CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE,
   CHATGPT_WEB_ZERO_RISK_BACKEND_MODEL,
   CHATGPT_WEB_ZERO_RISK_CONTEXT_WINDOW,
   CHATGPT_WEB_ZERO_RISK_MODEL_ROUTE,
@@ -47,7 +43,6 @@ describe("fixed ChatGPT Web model routes", () => {
         adapterEffort: "low", codexEffort: "low", modelFamily: "6.2",
       });
     }
-    expect(CHATGPT_WEB_LUNA_MODEL_ROUTE.displayName).toBe("Luna (Web)");
   });
 
   test("pins every saved Sol and Pro route to Instant even with stale reasoning settings", () => {
@@ -69,19 +64,16 @@ describe("fixed ChatGPT Web model routes", () => {
     expect(() => requireChatGptWebModelRoute("chatgpt-web/gpt-6.3-astra", pro)).toThrow("not enabled");
   });
 
-  test("exposes Luna and Think when the authenticated account has no Sol selector", () => {
-    const free = { solAvailable: false, extraHighAvailable: false, proAvailable: false };
-    expect(availableChatGptWebModelRoutes(free)).toEqual(CHATGPT_WEB_LUNA_MODEL_ROUTES);
-    expect(requireChatGptWebModelRoute("chatgpt-web/luna", free).backendModel)
-      .toBe(CHATGPT_WEB_LUNA_BACKEND_MODEL);
-    expect(requireChatGptWebModelRoute("chatgpt-web/think", free))
-      .toBe(CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE);
-    expect(() => requireChatGptWebModelRoute("chatgpt-web/light", free))
-      .toThrow("Luna-only account");
-    expect(() => requireChatGptWebModelRoute("chatgpt-web/luna", {
-      solAvailable: true,
-      extraHighAvailable: false, proAvailable: false,
-    })).toThrow("only available for Luna-only accounts");
+  test("no automatic fallback is available without a Sol picker", () => {
+    const free = { ...plus, solAvailable: false };
+    expect(availableChatGptWebModelRoutes(free, true)).toEqual([]);
+    for (const id of ["luna", "think", "gpt-5.6-luna"]) {
+      for (const config of [free, plus]) {
+        expect(() => routeChatGptWebRequest(parsed("chatgpt-web/" + id), { ...defaultConfig("full"), ...config }))
+          .toThrow("not enabled");
+      }
+    }
+    expect(() => requireChatGptWebModelRoute("chatgpt-web/gpt-6.2-sol-instant", free)).toThrow("requires the GPT-6.2");
   });
 
   test("Zero Risk exposes one generic route independent of account capabilities", () => {
@@ -102,7 +94,7 @@ describe("fixed ChatGPT Web model routes", () => {
     ]);
     expect(requireChatGptWebModelRoute("chatgpt-web/zero-risk-pro", manualPro))
       .toBe(CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE);
-    expect(() => requireChatGptWebModelRoute("chatgpt-web/luna", manual))
+    expect(() => requireChatGptWebModelRoute("chatgpt-web/gpt-6.2-sol-instant", manual))
       .toThrow("not available while Zero Risk is enabled");
     expect(() => requireChatGptWebModelRoute("chatgpt-web/zero-risk", plus))
       .toThrow("only available while Zero Risk is enabled");
@@ -271,26 +263,6 @@ describe("fixed ChatGPT Web model routes", () => {
       .toBe(chatGptConversationKey(normal, "provider"));
   });
 
-  test("binds the Luna route to Luna without a selectable effort", () => {
-    const config = defaultConfig("browser-only");
-    config.solAvailable = false;
-    const request = parsed("chatgpt-web/luna", "high");
-    const route = routeChatGptWebRequest(request, config);
-    expect(route).toBe(CHATGPT_WEB_LEGACY_LUNA_MODEL_ROUTE);
-    expect(request.modelId).toBe(CHATGPT_WEB_LUNA_BACKEND_MODEL);
-    expect(request.options.reasoning).toBe("low");
-  });
-
-  test("binds the Think route to the Luna backend with explicit Think mode", () => {
-    const config = defaultConfig("browser-only");
-    config.solAvailable = false;
-    const request = parsed("chatgpt-web/think", "high");
-    const route = routeChatGptWebRequest(request, config);
-    expect(route).toBe(CHATGPT_WEB_LUNA_THINK_MODEL_ROUTE);
-    expect(request.modelId).toBe(CHATGPT_WEB_LUNA_BACKEND_MODEL);
-    expect(request.options.reasoning).toBe("medium");
-  });
-
   test("Zero Risk routing preserves its internal backend identity and only a technical Codex effort", () => {
     const config = defaultConfig("full");
     config.browserInteractionMode = "manual";
@@ -307,11 +279,5 @@ describe("fixed ChatGPT Web model routes", () => {
     expect(proRoute).toBe(CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE);
     expect(proRequest.modelId).toBe(CHATGPT_WEB_ZERO_RISK_PRO_BACKEND_MODEL);
     expect(proRequest.options.reasoning).toBe("low");
-  });
-
-  test("Luna-only accounts can still select Think", () => {
-    const luna = parsed("chatgpt-web/gpt-5.6-luna", "medium");
-    routeChatGptWebRequest(luna, { ...defaultConfig("full"), solAvailable: false });
-    expect(luna.options.reasoning).toBe("medium");
   });
 });

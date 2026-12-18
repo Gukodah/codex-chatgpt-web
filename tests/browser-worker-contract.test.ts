@@ -783,8 +783,19 @@ test("automatic Sol turns reject stale family and effort before browser acquisit
   const capabilities = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: true, proAvailable: true };
   for (const [modelFamily, reasoning] of [[undefined, "low"], ["6", "low"], ["5.6", "low"],
     ["6.2", "medium"], ["6.2", "high"], ["6.2", "max"]] as const) {
-    await expect(worker.runBrowserTurn({
+    await expect(worker.runExclusive({
       traceId: "instant", modelId: CHATGPT_WEB_MODEL_ID, modelFamily, reasoning, capabilities,
+      prepare: async () => { throw new Error("unexpected prompt preparation"); },
+    })).rejects.toThrow("require GPT-6.2 Sol Instant");
+  }
+});
+
+test("stale Luna turns cannot bypass the automatic model guard", async () => {
+  const worker: any = ChatGptBrowserWorker.forProvider({ adapter: "chatgpt-web", baseUrl: "browser://instant-only" });
+  for (const reasoning of ["low", "medium"]) {
+    await expect(worker.runExclusive({
+      traceId: "retired", modelId: "gpt-5.6-luna", reasoning,
+      capabilities: { localToolsEnabled: false, solAvailable: false, extraHighAvailable: false, proAvailable: false },
       prepare: async () => { throw new Error("unexpected prompt preparation"); },
     })).rejects.toThrow("require GPT-6.2 Sol Instant");
   }

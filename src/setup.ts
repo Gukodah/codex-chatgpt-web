@@ -105,7 +105,7 @@ export function launcherCapabilityProbeRequired(
   return refreshAccountCapabilities
     || existing?.browserInteractionMode === "manual"
     || existing?.browserHost !== "launcher"
-    || typeof existing.solAvailable !== "boolean"
+    || existing.solAvailable !== true
     || typeof existing.extraHighAvailable !== "boolean"
     || typeof existing.proAvailable !== "boolean";
 }
@@ -350,6 +350,10 @@ function baseConfig(
   return config;
 }
 
+function requireAutomaticSelector(available: boolean | undefined): void {
+  if (!available) throw new Error("Automatic setup requires the GPT-6.2 Sol Instant selector. Check the signed-in ChatGPT account.");
+}
+
 async function inspectLauncherCapabilities(
   config: AppConfig,
   existing: AppConfig | undefined,
@@ -576,7 +580,7 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
     const capabilityProbeRequired = !loginRequired
       && (options.refreshAccountCapabilities === true
         || existing?.browserInteractionMode === "manual"
-        || solAvailable === undefined
+        || solAvailable !== true
         || extraHighAvailable === undefined
         || proAvailable === undefined);
     if (beforeService.loaded && (loginRequired || capabilityProbeRequired) && !options.restartService) {
@@ -599,6 +603,7 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
       proAvailable = inspected.proAvailable;
     }
   }
+  if (config.browserInteractionMode === "automatic") requireAutomaticSelector(solAvailable);
   config.solAvailable = solAvailable === true;
   config.extraHighAvailable = config.solAvailable && extraHighAvailable === true;
   config.proAvailable = config.solAvailable && proAvailable === true;
@@ -711,6 +716,7 @@ export async function setupDevProfile(options: SetupOptions): Promise<DevProfile
       options.refreshAccountCapabilities === true,
       DEV_LAUNCHER_PROFILE,
     );
+    requireAutomaticSelector(capabilities.solAvailable);
     config.solAvailable = capabilities.solAvailable;
     config.extraHighAvailable = capabilities.solAvailable && capabilities.extraHighAvailable;
     config.proAvailable = capabilities.solAvailable && capabilities.proAvailable;

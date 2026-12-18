@@ -567,7 +567,7 @@ export class ChatGptSubmissionRejectionObserver {
 
 type SelectedChatGptWebModelMode = ChatGptWebModelMode & {
   modelFamily?: "5.6" | "6" | "6.2";
-  selection?: { url: string; label: string };
+  selection?: { url: string; label: string; mergedInstant?: boolean };
   lockedInstant?: true;
   usageModel?: ChatGptUsageModel;
 };
@@ -2316,6 +2316,10 @@ export class ChatGptBrowserWorker {
     if (selectedState.min !== initialMin || selectedState.value !== targetValue) {
       throw chatGptModelControlUnavailableAdapterError("ChatGPT changed its effort range or selection before the menu closed");
     }
+    // Capture the model while the explicit selection is still open. ChatGPT
+    // can shorten the label and switch to its merged Default view on Escape.
+    const mergedInstant = modelFamily === "6.2" && mode.effort === "low"
+      && await assertChatGptModelFamily(activation, modelFamily, mode.effort, uiEffortIndex, 1_000) === "merged";
     await captureDiagnostic?.("effort-selected");
     await page.keyboard.press("Escape");
     await settleChatGptUi();
@@ -2324,7 +2328,7 @@ export class ChatGptBrowserWorker {
     const selectedMode: SelectedChatGptWebModelMode = {
       ...mode,
       ...(modelFamily ? { modelFamily } : {}),
-      selection: { url: selectionUrl, label: (await currentEffort.innerText()).trim() },
+      selection: { url: selectionUrl, label: (await currentEffort.innerText()).trim(), mergedInstant },
     };
     await this.assertSelectedEffort(page, selectedMode, false);
     const confirmation = await activateChatGptEffortMenu(page, currentEffort);
@@ -2356,9 +2360,16 @@ export class ChatGptBrowserWorker {
       throw chatGptModelControlUnavailableAdapterError("ChatGPT changed the selected model's browser surface before submission");
     }
     const control = controls.first();
-    if ((await control.innerText()).trim() !== mode.selection.label
-      || await control.getAttribute("aria-expanded") !== "false"
-      || !await composer.isEditable()) {
+    const selection = mode.selection;
+    const retained = async () => {
+      const label = (await control.innerText()).trim().replace(/\s+/g, " ");
+      const matches = selection.mergedInstant
+        ? /^(?:6\.2 Sol )?Instant$/.test(label) && await control.getAttribute("data-selected-reasoning-effort") === "none"
+        : label === selection.label.replace(/\s+/g, " ");
+      return matches && page.url() === selection.url && await control.getAttribute("aria-expanded") === "false"
+        && await composer.isEditable();
+    };
+    if (!await retained()) {
       throw chatGptModelControlUnavailableAdapterError(
         "ChatGPT did not retain the selected effort in its ready composer; the message was not submitted",
       );
@@ -2372,13 +2383,12 @@ export class ChatGptBrowserWorker {
             throw unconfirmedLockedInstantError();
           }
         } else {
-          await assertChatGptModelFamily(menu, mode.modelFamily, mode.effort, mode.uiEffortIndex);
+          await assertChatGptModelFamily(menu, mode.modelFamily, mode.effort, mode.uiEffortIndex, 1_000);
         }
       } finally {
         await page.keyboard.press("Escape");
       }
-      if (page.url() !== mode.selection.url || (await control.innerText()).trim() !== mode.selection.label
-        || await control.getAttribute("aria-expanded") !== "false" || !await composer.isEditable()) {
+      if (!await retained()) {
         throw chatGptModelControlUnavailableAdapterError("ChatGPT changed the model while checking its family before submission");
       }
     }
@@ -4016,14 +4026,15 @@ export class ChatGptBrowserWorker {
     // Core smoke runs before the optional MCP connector is configured, so it must remain a
     // browser-only transport check. Connector setup has its own explicit verification operation.
     const capabilities: ChatGptWebCapabilities = { ...account, localToolsEnabled: false };
-    const modelId = account.solAvailable ? CHATGPT_WEB_MODEL_ID : CHATGPT_WEB_LUNA_MODEL_ID;
+    if (!account.solAvailable) throw chatGptModelControlUnavailableError("GPT-6.2 Sol Instant requires a model selector");
+    const modelId = CHATGPT_WEB_MODEL_ID;
     const reasoning = CHATGPT_WEB_SOL_INSTANT.adapterEffort;
     const mode = resolveChatGptWebModelMode(modelId, reasoning, capabilities);
     const traceId = `smoke_${randomUUID().replaceAll("-", "")}`;
     const response = await this.runBrowserTurn({
       traceId,
       modelId,
-      modelFamily: account.solAvailable ? CHATGPT_WEB_SOL_INSTANT.modelFamily : undefined,
+      modelFamily: CHATGPT_WEB_SOL_INSTANT.modelFamily,
       reasoning,
       capabilities,
       prepare: async () => ({ text: CHATGPT_SMOKE_TEXT, images: [], release: () => {} }),
@@ -4838,6 +4849,13 @@ export class ChatGptBrowserWorker {
 
   private async runExclusive(turn: BrowserTurn): Promise<string> {
     if (turn.abortSignal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
+    // Reject stale provider requests before leasing a launcher tab or connecting to a browser.
+    if (turn.modelId !== CHATGPT_WEB_MODEL_ID || turn.modelFamily !== CHATGPT_WEB_SOL_INSTANT.modelFamily
+      || (turn.reasoning ?? "low") !== CHATGPT_WEB_SOL_INSTANT.adapterEffort) {
+      throw new ChatGptWebAdapterError("Automatic ChatGPT Web requests require GPT-6.2 Sol Instant.", {
+        status: 400, errorType: "invalid_request_error", code: "model_version_unavailable", retryable: false,
+      });
+    }
     if (this.config.browserHost !== "launcher") return this.runBrowserTurn(turn);
 
     const lease = await notifyLauncherTurn(this.config.browserHostDescriptorPath!, {
@@ -4988,13 +5006,6 @@ export class ChatGptBrowserWorker {
       ? { ...turn.capabilities, localToolsEnabled: true }
       : turn.capabilities;
     const requestedMode = resolveChatGptWebModelMode(turn.modelId, turn.reasoning, browserCapabilities);
-    // Reject unpinned or stale callers before opening a composer, including retries and diagnostics.
-    if (turn.modelId === CHATGPT_WEB_MODEL_ID
-      && (turn.modelFamily !== CHATGPT_WEB_SOL_INSTANT.modelFamily || requestedMode.effort !== CHATGPT_WEB_SOL_INSTANT.adapterEffort)) {
-      throw new ChatGptWebAdapterError("Automatic ChatGPT Web requests require GPT-6.2 Sol Instant.", {
-        status: 400, errorType: "invalid_request_error", code: "model_version_unavailable", retryable: false,
-      });
-    }
     const prepare = reuseConversation ? turn.prepareResume : turn.prepare;
     if (!prepare) throw new Error("The retained ChatGPT conversation has no continuation prompt");
     const prepared = await prepare(transactionId);

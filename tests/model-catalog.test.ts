@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { defaultConfig } from "../src/config";
 import {
-  CHATGPT_WEB_LUNA_MODEL_ROUTE,
-  CHATGPT_WEB_LUNA_MODEL_ROUTES,
   CHATGPT_WEB_ZERO_RISK_CONTEXT_WINDOW,
   CHATGPT_WEB_ZERO_RISK_MODEL_ROUTE,
   CHATGPT_WEB_ZERO_RISK_PRO_MODEL_ROUTE,
@@ -196,23 +194,12 @@ describe("native /models augmentation", () => {
     expect(web.every(model => model.tool_mode === null && model.multi_agent_version === "v2")).toBe(true);
   });
 
-  test("publishes Luna and Think routes when the account exposes no Sol selector", () => {
+  test("publishes no automatic routes when the account exposes no Sol selector", () => {
     const config = defaultConfig("full");
     config.solAvailable = false;
     const models = augmentNativeModelCatalog(source(), config).models as Array<Record<string, unknown>>;
     const web = models.filter(model => String(model.slug).startsWith("chatgpt-web/"));
-    expect(web).toHaveLength(3);
-    expect(web.filter(model => model.visibility === "list").map(model => model.slug)).toEqual(CHATGPT_WEB_LUNA_MODEL_ROUTES.map(route => route.slug));
-    expect(web.filter(model => model.visibility === "hide").map(model => model.slug)).toEqual(["chatgpt-web/luna", "chatgpt-web/think"]);
-    expect(web[0]).toMatchObject({
-      slug: CHATGPT_WEB_LUNA_MODEL_ROUTE.slug,
-      display_name: CHATGPT_WEB_LUNA_MODEL_ROUTE.displayName,
-      default_reasoning_level: "low",
-      supported_reasoning_levels: [{ effort: "low", description: "Ordinary Luna" }, { effort: "medium", description: "Think" }],
-      context_window: 1_050_000,
-      effective_context_window_percent: 100,
-      auto_compact_token_limit: 1_050_000,
-    });
+    expect(web).toEqual([]);
   });
 
   test("Zero Risk publishes exactly one generic model without capability inference", () => {
