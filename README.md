@@ -67,6 +67,8 @@ Automatic mode checks the selected family and effort before each submission. Cha
 
 Zero Risk does not read or operate the ChatGPT page. Choose the model and `Codex Zero Risk` connector yourself, paste and send the prepared prompt, then confirm **Sent** in the launcher.
 
+For substantive tasks, Automatic mode asks Instant to draft a solution, test its weakest assumption and revise against the requirements and available tool results in one request. This avoids replaying tool actions. It does not enable native Extra High reasoning or guarantee equivalent results. Multipart uploads for 6.2 also stay on Instant.
+
 Saved Web tasks that used other Sol or Pro entries now run on GPT-6.2 Sol Instant. Suggestions and compaction use the same model. Native Codex models keep their own settings.
 
 <a id="full-harness"></a>
