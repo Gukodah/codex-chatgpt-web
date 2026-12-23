@@ -748,3 +748,15 @@ test("inline and multipart transports preserve code while escaping its Markdown 
   }
   expect(JSON.stringify(multipart.multipart!.parts.map(part => JSON.parse(part)))).toContain("```python");
 });
+
+test("Sol Instant reviews the task only at execution and preserves its input", () => {
+  const parsed = request("low");
+  parsed._chatgptModelFamily = "6.2";
+  const caps = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: false, proAvailable: false };
+  const before = JSON.stringify(parsed);
+  const guide = "Check the candidate against every requirement";
+  expect(compileChatGptWebPrompt(parsed, caps).text).toContain(guide);
+  expect(JSON.stringify(parsed)).toBe(before);
+  parsed._compactionRequest = true;
+  expect(compileChatGptWebPrompt(parsed, caps).text).not.toContain(guide);
+});

@@ -4,7 +4,7 @@ import { compileChatGptWebPrompt } from "../src/adapters/chatgpt-web/prompt";
 import { compiledChatGptWebMessages, estimateChatGptWebImageTokens, estimateCompiledChatGptWebInputTokens } from "../src/adapters/chatgpt-web/input-tokens";
 import { assertChatGptWebMultipartInputWithinLimits, checkChatGptWebTransport, resolveChatGptWebMultipartStagingMode } from "../src/adapters/chatgpt-web/transport-budget";
 import { estimateTokens } from "../src/lib/token-estimate";
-import { resolveChatGptWebModelMode } from "../src/adapters/chatgpt-web/model";
+import { CHATGPT_WEB_MODEL_ID, chatGptWebStagingEfforts, resolveChatGptWebModelMode } from "../src/adapters/chatgpt-web/model";
 import type { CodexParsedRequest } from "../src/types";
 import { resolveChatGptWebMessageTokenBudget, resolveChatGptWebStagingTokenBudget } from "../src/chatgpt-web-models";
 import { parseRequest } from "../src/responses/parser";
@@ -319,3 +319,11 @@ test("compaction keeps a complete two-part plan for an indivisible record that n
   expect(() => resolveChatGptWebMultipartStagingMode(parsed.modelId, capabilities, 5000, 600_000, "6.2"))
     .toThrow("No ChatGPT effort available");
 }, 30_000);
+
+test("Sol 6.2 staging never promotes an oversized Instant upload to Medium", () => {
+  const model = CHATGPT_WEB_MODEL_ID;
+  expect(chatGptWebStagingEfforts(model, capabilities, "6.2")).toEqual(["low"]);
+  const limit = resolveChatGptWebStagingTokenBudget(model, "low", capabilities);
+  expect(() => resolveChatGptWebMultipartStagingMode(model, capabilities, limit + 1, 100, "6.2"))
+    .toThrow("No ChatGPT effort available");
+});

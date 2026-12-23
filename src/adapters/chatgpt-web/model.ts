@@ -27,8 +27,8 @@ export interface ChatGptWebModelMode {
 export function chatGptWebStagingEfforts(
   modelId: string, capabilities: ChatGptWebCapabilities, family?: ChatGptWebModelFamily,
 ): readonly ChatGptWebModelMode["effort"][] {
-  if (modelId === CHATGPT_WEB_LUNA_MODEL_ID) return ["low"];
-  return capabilities.proAvailable && family !== "6.2" ? ["low", "medium", "max"] : ["low", "medium"];
+  if (modelId === CHATGPT_WEB_LUNA_MODEL_ID || family === "6.2") return ["low"];
+  return capabilities.proAvailable ? ["low", "medium", "max"] : ["low", "medium"];
 }
 
 export function resolveChatGptWebModelMode(

@@ -15,8 +15,9 @@ function messageText(item: Record<string, unknown>): string | undefined {
 }
 
 /** Native compaction remains part of the exact identity of a replayed Codex turn. */
-function compactionEpoch(input: unknown[] | undefined): unknown {
-  return input?.findLast(item => {
+function compactionEpoch(input: unknown): unknown {
+  if (!Array.isArray(input)) return null;
+  return input.findLast(item => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const record = item as Record<string, unknown>;
     return record.type === "compaction"
@@ -32,7 +33,7 @@ export function chatGptConversationKey(
 ): string | undefined {
   const identity = extractChatGptTurnIdentity(parsed);
   if (!identity.threadId) return undefined;
-  const raw = parsed._rawBody as { input?: unknown[] } | undefined;
+  const raw = parsed._rawBody as { input?: unknown } | undefined;
   return createHash("sha256").update(JSON.stringify({
     namespace,
     threadId: identity.threadId,

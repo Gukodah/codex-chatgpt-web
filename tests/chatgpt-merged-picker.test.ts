@@ -1,6 +1,6 @@
 import { ChatGptBrowserWorker } from "../src/adapters/chatgpt-web/browser-worker";
 import { expect, test } from "bun:test";
-import { assertChatGptModelFamily } from "../src/adapters/chatgpt-web/model-selection";
+import { assertChatGptModelFamily, selectChatGptModelFamily } from "../src/adapters/chatgpt-web/model-selection";
 import type { ChatGptEffortActivation } from "../src/chatgpt-ui/model-picker";
 
 // December 18. Escape commits the explicit four-position selection. On Plus
@@ -51,6 +51,13 @@ function mergedPicker(normalized: boolean) {
   } as unknown as ChatGptEffortActivation;
   return { document, activation, verify: () => assertChatGptModelFamily(activation, "6.2", "low", 0) };
 }
+
+test("verified merged Instant needs no advanced model list or reactivation", async () => {
+  const { activation } = mergedPicker(true);
+  expect(await selectChatGptModelFamily(activation, "6.2", async () => {
+    throw new Error("unexpected reactivation");
+  }, "low")).toBe(activation);
+});
 
 test("merged picker verifies Sol Instant before and after normalization to Default", async () => {
   for (const normalized of [true, false]) {

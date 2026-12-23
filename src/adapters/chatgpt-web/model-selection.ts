@@ -35,6 +35,9 @@ export async function selectChatGptModelFamily(
   effort?: ChatGptWebAdapterEffort,
 ): Promise<EffortMenu> {
   try {
+    // After Escape the merged picker can normalize explicit Sol to Default.
+    // Preserve a fully verified Instant selection without resetting the slider.
+    if (family === "6.2" && effort === "low" && await mergedSolInstantEvidence(menu.menu)) return menu;
     let option = await familyOption(menu, family, effort);
     if (await option.count() > 1) throw familyError(family);
     if (await option.count() === 1 && await option.getAttribute("aria-checked") === "true") return menu;
