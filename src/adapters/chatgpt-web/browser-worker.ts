@@ -2351,7 +2351,12 @@ export class ChatGptBrowserWorker {
     return selectedMode;
   }
 
-  private async assertSelectedEffort(page: Page, mode: SelectedChatGptWebModelMode, verifyFamily = true): Promise<void> {
+  private async assertSelectedEffort(
+    page: Page,
+    mode: SelectedChatGptWebModelMode,
+    verifyFamily = true,
+    captureFailure?: (checkpoint: string) => Promise<void>,
+  ): Promise<void> {
     if (!mode.selection) return;
     const composer = await this.activeComposer(page);
     const controls = composer.locator("xpath=ancestor::form[1]")
@@ -2385,6 +2390,10 @@ export class ChatGptBrowserWorker {
         } else {
           await assertChatGptModelFamily(menu, mode.modelFamily, mode.effort, mode.uiEffortIndex, 1_000);
         }
+      } catch (error) {
+        // Record range and lock state while the menu still exists, before Escape.
+        await captureFailure?.("model-check-failed").catch(() => {});
+        throw error;
       } finally {
         await page.keyboard.press("Escape");
       }
@@ -2392,6 +2401,53 @@ export class ChatGptBrowserWorker {
         throw chatGptModelControlUnavailableAdapterError("ChatGPT changed the model while checking its family before submission");
       }
     }
+  }
+
+  // Recovery ends before the single Enter activation. Never retry a submission
+  // whose delivery might already have started, or follow a draft to another URL.
+  private async verifyBeforeSend(
+    page: Page,
+    mode: SelectedChatGptWebModelMode,
+    capabilities: ChatGptWebCapabilities,
+    prompt: string,
+    prepared?: CompiledChatGptWebPrompt,
+    signal?: AbortSignal,
+    capture?: (checkpoint: string) => Promise<void>,
+  ): Promise<void> {
+    signal?.throwIfAborted();
+    try {
+      await this.assertSelectedEffort(page, mode, true, capture);
+      return;
+    } catch (error) {
+      if (!(error instanceof ChatGptWebAdapterError) || error.code !== "model_version_unavailable"
+        || mode.modelFamily !== "6.2" || mode.effort !== "low" || mode.uiEffortIndex !== 0
+        || mode.lockedInstant || !mode.selection || mode.selection.url !== page.url()) throw error;
+    }
+
+    signal?.throwIfAborted();
+    await settleChatGptUi();
+    signal?.throwIfAborted();
+    const originalUrl = mode.selection.url;
+    if (page.url() !== originalUrl) throw chatGptModelControlUnavailableAdapterError("Conversation changed before recovery");
+    const recovered = await this.selectModelAndEffort(page, mode.modelId, "low", capabilities, undefined, false, "6.2");
+    signal?.throwIfAborted();
+    if (recovered.selection?.url !== originalUrl || page.url() !== originalUrl) {
+      throw chatGptModelControlUnavailableAdapterError("Conversation changed during recovery");
+    }
+    await this.assertSelectedEffort(page, recovered, true, capture);
+    await this.assertPromptAttached(page, prompt, signal);
+    const composer = await this.activeComposer(page, 5_000, signal);
+    if (prepared && mode.localTools && !await this.connectorIsSelected(composer, signal)) {
+      throw new Error("ChatGPT lost the selected connector during model recovery. The message was not sent.");
+    }
+    for (const file of prepared ? chatGptPromptFilePayloads(prepared) : []) {
+      signal?.throwIfAborted();
+      if (!await chatGptAttachmentPreview(composer.locator("xpath=ancestor::form[1]"), file).isVisible()) {
+        throw new Error("ChatGPT lost an attachment during model recovery. The message was not sent.");
+      }
+    }
+    signal?.throwIfAborted();
+    await this.assertSelectedEffort(page, recovered, false);
   }
 
   private async activeComposer(
@@ -3640,6 +3696,7 @@ export class ChatGptBrowserWorker {
     await captureDiagnostic?.("send-ready");
     const initialToolBatchRevision = externalProgress?.snapshot().lastToolBatchRevision ?? 0;
     await submissionLifecycle?.onSendActivated?.();
+    abortSignal?.throwIfAborted();
     const sendAbort = new AbortController();
     const sendSignal = abortSignal
       ? AbortSignal.any([abortSignal, sendAbort.signal])
@@ -5310,7 +5367,11 @@ export class ChatGptBrowserWorker {
               turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
               undefined,
               { onSubmitted: recordStageUsage, onSendActivated: async () => {
-                await this.assertSelectedEffort(page, mode);
+                await this.verifyBeforeSend(
+                  page, mode, browserCapabilities, stage.text, undefined,
+                  turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
+                  checkpoint => diagnostics.capture(page, `multipart-${index + 1}-${checkpoint}`),
+                );
                 submissionRejection.begin(page);
                 streamDiagnostics.begin();
                 await submissionRejection.captureAlertBaseline();
@@ -5490,7 +5551,11 @@ export class ChatGptBrowserWorker {
             recordFinalUsage?.();
             return turn.onSubmitted?.();
           }, onSendActivated: async () => {
-            await this.assertSelectedEffort(page, mode);
+            await this.verifyBeforeSend(
+              page, mode, browserCapabilities, finalPrompt, prepared,
+              turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
+              checkpoint => diagnostics.capture(page, checkpoint),
+            );
             console.info(`[chatgpt-web] final_submission_prepared ${JSON.stringify({
               traceId: turn.traceId, modelFamily: mode.modelFamily, effort: mode.effort,
               parts: prepared.multipart?.parts.length ?? 1,
