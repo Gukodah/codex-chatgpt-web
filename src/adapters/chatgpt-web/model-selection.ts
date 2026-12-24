@@ -8,15 +8,21 @@ import {
   parseChatGptEffortSliderState,
   parseChatGptModelAnnouncement,
   readChatGptModelAnnouncements,
+  readMergedSolInstantState,
 } from "../../chatgpt-ui/model-picker";
 import type { ChatGptWebAdapterEffort, ChatGptWebModelFamily } from "../../chatgpt-web-models";
 import { ChatGptWebAdapterError } from "./adapter-error";
 
 type EffortMenu = ChatGptEffortActivation;
 
-function familyError(family: ChatGptWebModelFamily, cause?: unknown): ChatGptWebAdapterError {
+const INSTANT_ANNOUNCEMENT_GRACE_MS = 3_000;
+
+function familyError(family: ChatGptWebModelFamily, cause?: unknown, evidence?: string): ChatGptWebAdapterError {
+  const hint = evidence
+    ? `Could not confirm GPT-6.2 Sol Instant (${evidence}). Check the model picker and retry.`
+    : "Check the model in the browser. If ChatGPT uses an unsupported language, select English in Settings → General → Language and reload it.";
   return new ChatGptWebAdapterError(
-    `ChatGPT model ${family} could not be selected and verified. The pending message was not sent. Check the model in the browser; if ChatGPT uses an unsupported language, select English in Settings → General → Language and reload it.`,
+    `ChatGPT model ${family} could not be selected and verified. The pending message was not sent. ${hint}`,
     { status: 400, errorType: "invalid_request_error", code: "model_version_unavailable", retryable: false, cause },
   );
 }
@@ -37,7 +43,8 @@ export async function selectChatGptModelFamily(
   try {
     // After Escape the merged picker can normalize explicit Sol to Default.
     // Preserve a fully verified Instant selection without resetting the slider.
-    if (family === "6.2" && effort === "low" && await mergedSolInstantEvidence(menu.menu)) return menu;
+    const instant = family === "6.2" && effort === "low";
+    if (instant && await mergedSolInstantEvidence(menu.menu, Date.now() + INSTANT_ANNOUNCEMENT_GRACE_MS)) return menu;
     let option = await familyOption(menu, family, effort);
     if (await option.count() > 1) throw familyError(family);
     if (await option.count() === 1 && await option.getAttribute("aria-checked") === "true") return menu;
@@ -88,9 +95,10 @@ export async function selectChatGptModelFamily(
     // Activation reuses the open menu and verifies its owner before returning it.
     const selected = await activate();
     const deadline = Date.now() + 1_000;
+    const statusDeadline = Date.now() + INSTANT_ANNOUNCEMENT_GRACE_MS;
     do {
       // A freshly activated Sol row can fold back into Default before this read.
-      if (family === "6.2" && effort === "low" && await mergedSolInstantEvidence(selected.menu)) return selected;
+      if (instant && await mergedSolInstantEvidence(selected.menu, statusDeadline)) return selected;
       const current = await familyOption(selected, family, effort);
       if (await current.count() > 1) throw familyError(family);
       if (await current.count() === 1 && await current.getAttribute("aria-checked") === "true") return selected;
@@ -160,12 +168,13 @@ export async function assertChatGptModelFamily(
   settleMs = 0,
 ): Promise<"merged" | "classic"> {
   const deadline = Date.now() + settleMs;
+  const statusDeadline = settleMs > 0 ? Date.now() + INSTANT_ANNOUNCEMENT_GRACE_MS : 0;
   do {
     if (family === "6.2" && effort === "low" && effortIndex === 0) {
-      const merged = await mergedSolInstantEvidence(menu.menu);
-      if (merged === true) return "merged";
-      if (merged === false) {
-        if (Date.now() >= deadline) break;
+      const merged = await readMergedSolInstantState(menu.menu, statusDeadline);
+      if (merged === "verified") return "merged";
+      if (merged !== null) {
+        if (Date.now() >= deadline) throw familyError(family, undefined, merged);
         await new Promise(resolve => setTimeout(resolve, 50));
         continue;
       }

@@ -2397,6 +2397,15 @@ export class ChatGptBrowserWorker {
       } finally {
         await page.keyboard.press("Escape");
       }
+      // Escape can resolve while the merged picker still owns focus and the
+      // button still reads "Select model". Never infer the model from that text.
+      if (selection.mergedInstant) {
+        const deadline = Date.now() + 1_000;
+        while (page.url() === selection.url && Date.now() < deadline
+          && await control.getAttribute("aria-expanded") === "true") {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+      }
       if (!await retained()) {
         throw chatGptModelControlUnavailableAdapterError("ChatGPT changed the model while checking its family before submission");
       }

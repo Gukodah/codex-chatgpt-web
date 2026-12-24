@@ -237,7 +237,18 @@ apply in either mode.
 In ChatGPT, open **Settings → General → Language** and choose **English** explicitly, then reload
 ChatGPT inside the launcher and retry once. Some browser controls depend on English labels;
 changing the launcher language does not change the ChatGPT website language.
-The same step applies when a model "could not be selected and verified".
+
+## GPT-6.2 Sol Instant could not be selected and verified
+
+The pending message was not sent. The launcher checks the picker again before sending.
+When only the slider announcement is missing, it waits up to three seconds for that
+announcement and rechecks the model, effort and position together. The first position
+alone can also mean Light.
+
+If this persists, check that **6.2 Instant** is available in the launcher, reload ChatGPT
+and retry once. Include the detail in parentheses (for example, "missing slider announcement")
+and the time of the failure in your report. A missing announcement alone does not establish
+that the interface language caused the error.
 
 ## Full harness or MCP verification fails
 
