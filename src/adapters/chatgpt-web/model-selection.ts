@@ -89,6 +89,8 @@ export async function selectChatGptModelFamily(
     const selected = await activate();
     const deadline = Date.now() + 1_000;
     do {
+      // A freshly activated Sol row can fold back into Default before this read.
+      if (family === "6.2" && effort === "low" && await mergedSolInstantEvidence(selected.menu)) return selected;
       const current = await familyOption(selected, family, effort);
       if (await current.count() > 1) throw familyError(family);
       if (await current.count() === 1 && await current.getAttribute("aria-checked") === "true") return selected;
