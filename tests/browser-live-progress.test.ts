@@ -34,6 +34,37 @@ test("the largest response diagnostics survive the launcher's safe-log string li
   expect(JSON.parse(empty[0]!.slice(prefix.length)).turns).toEqual([]);
 });
 
+test("an owned HTTP 429 ends the submission even without a dialog, response DOM or stream", async () => {
+  const frame = {};
+  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame, isClosed: () => false });
+  const errors: unknown[] = [];
+  const observer = new ChatGptSubmissionRejectionObserver(error => errors.push(error));
+  const request = { method: () => "POST", url: () => "https://chatgpt.com/backend-api/f/conversation", frame: () => frame };
+  const limited = (req: typeof request) => page.emit("response", {
+    request: () => req, status: () => 429, headers: () => ({}),
+  });
+  observer.begin(page as any);
+  page.emit("request", request);
+  observer.begin(page as any);
+  limited(request);
+  for (const other of [{ ...request, frame: () => ({}) }, { ...request, url: () => "https://chatgpt.com/backend-api/files" }]) {
+    page.emit("request", other);
+    limited(other);
+  }
+  expect(await observer.failure()).toBeUndefined();
+  page.emit("request", request);
+  limited(request);
+  page.emit("requestfinished", request);
+  expect(await observer.failure()).toMatchObject({
+    status: 429, errorType: "rate_limit_error", code: "rate_limit_exceeded", retryable: false,
+  });
+  expect(errors).toEqual([await observer.failure()]);
+  expect(observer.hasActiveResponse()).toBeFalse();
+  observer.begin(page as any);
+  expect(await observer.failure()).toBeUndefined();
+  observer.dispose();
+});
+
 test("a browser security challenge is scoped to the owned submission and never retried automatically", async () => {
   const frame = {};
   const page = Object.assign(new EventEmitter(), { mainFrame: () => frame, isClosed: () => false });

@@ -363,9 +363,20 @@ export async function throwIfChatGptRateLimitDialog(page: Page): Promise<void> {
   }
   // Dismissing the modal does not prove the account cooldown has cleared. Keep this failure
   // replayable in the adapter so native reconnects cannot start more browser submissions.
-  throw new ChatGptWebAdapterError(
+  throw chatGptRateLimitError();
+}
+
+function chatGptRateLimitError(): ChatGptWebAdapterError {
+  return new ChatGptWebAdapterError(
     "ChatGPT rate limit: too many requests. Try again in a few minutes.",
     { status: 429, errorType: "rate_limit_error", code: "rate_limit_exceeded", retryable: false },
+  );
+}
+
+function chatGptSendUnavailableError(reason: string): ChatGptWebAdapterError {
+  return new ChatGptWebAdapterError(
+    `ChatGPT did not enable Send (${reason}). The message was not sent. Check the composer and any limits shown in ChatGPT before retrying.`,
+    { status: 409, errorType: "invalid_request_error", code: "chatgpt_send_unavailable", retryable: false },
   );
 }
 
@@ -399,7 +410,7 @@ const chatGptTerminalErrorAlert = (scope: ChatGptTextScope): Locator => scope
   .getByText(/Something went wrong[\s\S]*help\.openai\.com/i)
   .last();
 
-// ChatGPT can reject an input with either HTTP 413 or a terminal error event inside HTTP 200 SSE.
+// ChatGPT can reject a submission at the HTTP layer or inside a successful SSE response.
 // Observe only browser-issued submissions from this owned page after Send is activated;
 // an old response, another tab, or a background endpoint cannot classify this turn.
 export class ChatGptSubmissionRejectionObserver {
@@ -424,14 +435,17 @@ export class ChatGptSubmissionRejectionObserver {
 
   private readonly onResponse = (response: Response): void => {
     if (!this.requests.delete(response.request())) return;
+    // The user bubble can appear even when ChatGPT rejects the POST without a dialog or SSE.
+    if (response.status() === 429) {
+      this.rejectSubmission(chatGptRateLimitError());
+      return;
+    }
     const contentType = response.headers()["content-type"];
     if (response.status() === 403 && response.headers()["cf-mitigated"]?.toLowerCase() === "challenge") {
-      const error = new ChatGptWebAdapterError(
+      this.rejectSubmission(new ChatGptWebAdapterError(
         "ChatGPT blocked this request with a browser security check. Open ChatGPT in the launcher, complete any check shown there, then retry.",
         { status: 403, errorType: "permission_error", code: "chatgpt_security_check", retryable: false },
-      );
-      this.checks.push(Promise.resolve(error));
-      this.onRejected?.(error);
+      ));
       return;
     }
     if (response.status() === 200 && contentType?.includes("text/event-stream")) {
@@ -441,6 +455,11 @@ export class ChatGptSubmissionRejectionObserver {
     if (response.status() !== 413 || !contentType?.includes("application/json")) return;
     this.observeRejection(response.json().then(body => body?.detail?.code === "message_length_exceeds_limit"));
   };
+
+  private rejectSubmission(error: ChatGptWebAdapterError): void {
+    this.checks.push(Promise.resolve(error));
+    this.onRejected?.(error);
+  }
 
   private readonly onRequestFinished = (request: Request): void => {
     const response = this.streams.get(request);
@@ -3698,7 +3717,7 @@ export class ChatGptBrowserWorker {
       if (await sendButton.isEnabled()) break;
       if (Date.now() >= sendEnableDeadline) {
         await captureDiagnostic?.("send-disabled");
-        throw new Error("ChatGPT send button remained disabled after the complete prompt was attached");
+        throw chatGptSendUnavailableError("button disabled after prompt preparation");
       }
       await settleChatGptUi();
     }
@@ -4171,18 +4190,27 @@ export class ChatGptBrowserWorker {
           { status: 502, errorType: "server_error", code: "chatgpt_attachment_unconfirmed", retryable: false },
         );
       }
-      uploads.throwIfFailed();
       const send = composerForm.locator(CHATGPT_SEND_BUTTON_SELECTOR);
       const deadline = Date.now() + 60_000;
-      while (Date.now() < deadline) {
+      for (;;) {
         abortSignal?.throwIfAborted();
-        if (await withBrowserTurnAbort(send.isEnabled().catch(() => false), abortSignal)) {
-          abortSignal?.throwIfAborted();
-          return;
+        uploads.throwIfFailed();
+        const enabled = await withBrowserTurnAbort(send.isEnabled({ timeout: 1_000 }).catch(() => false), abortSignal);
+        abortSignal?.throwIfAborted();
+        uploads.throwIfFailed();
+        if (enabled) return;
+        if (page.isClosed()) throw chatGptBrowserTabClosedError();
+        await throwIfChatGptSessionFailureAlert(page);
+        await throwIfChatGptRateLimitDialog(page);
+        if (Date.now() >= deadline) {
+          // An untyped failure here lets reconnects repeat the entire upload.
+          const count = await send.count().catch(() => undefined);
+          const reason = count === 0 ? "button missing" : count === 1 ? "button unavailable"
+            : count === undefined ? "button state unknown" : "multiple matching controls";
+          throw chatGptSendUnavailableError(`${files.length} upload(s) confirmed, ${reason}`);
         }
         await new Promise(resolveSleep => setTimeout(resolveSleep, 100));
       }
-      throw new Error("ChatGPT accepted the prompt attachments but did not make the message ready to send");
     } finally {
       previewWait.abort();
       const cleanup = stagingDirectory && rm(stagingDirectory, { recursive: true, force: true, maxRetries: 2 })

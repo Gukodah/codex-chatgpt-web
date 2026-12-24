@@ -386,6 +386,17 @@ recreate the current mode's connector with the same Tunnel and permissions to lo
 tool schema. Existing connectors receive an explicit validation error for an excessive wait;
 the bridge does not silently shorten the requested duration.
 
+## Rate limit or Send unavailable
+
+If ChatGPT returns HTTP 429, the bridge reports `rate_limit_exceeded` even when the
+message appears in the conversation without a reply. Wait for the limit shown in ChatGPT
+to clear before trying again. Check any completed tool actions before resuming the task.
+
+If the launcher reports `chatgpt_send_unavailable`, it stopped before sending the message.
+An attachment can finish uploading while Send remains unavailable. Check the composer
+for a session or usage notice. Reconnecting to the same request replays the error without
+repeating the upload. After resolving the issue, start a new turn.
+
 ## `Reconnecting`, `stream disconnected`, or `ChatGPT failed`
 
 These are result boundaries, not one diagnosis. The bridge uses them when it cannot prove a complete

@@ -2570,7 +2570,10 @@ test("each new tool prompt verifies its connector after the previous Send cleare
   expect(prompts).toEqual(["first task", "follow-up task"]);
 });
 
-test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "page closed", "cancelled", "observer pending"])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
+test.each([
+  "visible", "converted to WebP", "missing", "unconfirmed upload", "page closed", "cancelled", "observer pending",
+  "send disabled", "send limited", "send expired", "send delayed",
+])("image attachment uses native file selection and checks the exact file tile (%s)", async outcome => {
   const imageUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const fileName = "codex-input-image-1.png";
   const uploadedName = outcome === "converted to WebP" ? "codex-input-image-1(20261202-091435).webp" : fileName;
@@ -2580,9 +2583,19 @@ test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "pag
   let selectedPaths: string[] = [];
   let attachedSignal: AbortSignal | undefined;
   let previewMatches = false;
+  const now = Date.now();
+  const clock = outcome.startsWith("send ") ? spyOn(Date, "now").mockReturnValue(now) : undefined;
+  const notice = dialogPage(outcome === "send limited" ? "Too many requests. You're making requests too quickly."
+    : outcome === "send expired" ? "Your session has expired" : "");
+  let checks = 0;
   const send = {
+    count: async () => 1,
     isEnabled: async () => {
       calls.push(["sendEnabled"]);
+      if (clock && ++checks === 1) {
+        clock.mockReturnValue(now + (outcome === "send delayed" ? 100 : 60_001));
+        return false;
+      }
       return true;
     },
   };
@@ -2655,6 +2668,7 @@ test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "pag
   };
   const page = {
     url: () => "https://chatgpt.com/",
+    isClosed: () => false,
     context: () => ({ newCDPSession: async () => ({
       on: (_name: string, listener: typeof uploadEvent) => { uploadEvent = listener; },
       off: () => {}, detach: async () => {},
@@ -2668,6 +2682,7 @@ test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "pag
       },
     }) }),
     locator: (selector: string) => {
+      if (clock) return notice.page.locator(selector);
       if (selector === '[role="alert"]') {
         return { allInnerTexts: async () => [] };
       }
@@ -2689,9 +2704,23 @@ test.each(["visible", "converted to WebP", "missing", "unconfirmed upload", "pag
     images: [{ ref: "codex-input-image-1", imageUrl }],
   }, abort.signal).finally(() => {
     if (watchdog) clearTimeout(watchdog);
+    clock?.mockRestore();
     deadlineSpy?.mockRestore();
     for (const path of selectedPaths) expect(existsSync(dirname(path))).toBe(false);
   });
+  if (outcome === "send delayed") {
+    await attach;
+    expect(checks).toBe(2);
+    expect(calls.filter(([action]) => action === "setFiles")).toHaveLength(1);
+    return;
+  }
+  if (clock) {
+    const code = outcome === "send limited" ? "rate_limit_exceeded"
+      : outcome === "send expired" ? "chatgpt_session_expired" : "chatgpt_send_unavailable";
+    await expect(attach).rejects.toMatchObject({ code, retryable: false });
+    expect(checks).toBe(1);
+    return;
+  }
   if (outcome === "missing" || outcome === "unconfirmed upload") {
     const error = await attach.catch((failure: Error) => failure);
     expect(error).toBeInstanceOf(ChatGptWebAdapterError);
