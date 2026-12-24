@@ -203,6 +203,7 @@ test("Sol selection clicks the explicit row mounted on opening the advanced list
     click: async () => { advanced = true; },
   };
   const menu = { menu: {
+    evaluate: async () => null,
     locator: () => ({
       count: async () => 1, getAttribute: async () => "simple", locator: () => trigger,
     }),
@@ -223,6 +224,7 @@ test("seven-row picker routes Instant to 6.2 even when GPT-6.2 Sol Light is chec
   const labels = ["Default", "GPT-6.3 Astra", "GPT-6.2 Astra", "GPT-6.2 Sol", "6.2", "GPT-6.1 Terra", "GPT-6 Luna"];
   let selected = "GPT-6.2 Sol";
   const menu = { menu: {
+    evaluate: async () => false,
     locator: () => ({ count: async () => 1, getAttribute: async () => "advanced" }),
     getByRole: (_role: string, { name }: { name: RegExp }) => {
       const matches = labels.filter(label => name.test(label));

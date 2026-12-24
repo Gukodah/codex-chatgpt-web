@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.9/codex-web-gpt-6.2.9-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>
+  <a href="https://github.com/Gukodah/codex-chatgpt-web/releases/download/v6.2.10/codex-web-gpt-6.2.10-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>
 </p>
 
 <p align="center">

@@ -99,6 +99,9 @@ function controlBinding(instruction: string): { token: string; handoffId: string
 
 test("one browser conversation spans native turns and rotates only at compaction", () => {
   const before = request(false);
+  const plainText = structuredClone(before);
+  (plainText._rawBody as { input: string }).input = "Hello";
+  expect(chatGptConversationKey(plainText, "provider")).toBe(chatGptConversationKey(before, "provider"));
   const sameTurn = structuredClone(before);
   (sameTurn._rawBody as { input: unknown[] }).input.push({
     type: "message",

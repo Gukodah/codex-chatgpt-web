@@ -237,7 +237,18 @@ apply in either mode.
 In ChatGPT, open **Settings → General → Language** and choose **English** explicitly, then reload
 ChatGPT inside the launcher and retry once. Some browser controls depend on English labels;
 changing the launcher language does not change the ChatGPT website language.
-The same step applies when a model "could not be selected and verified".
+
+## GPT-6.2 Sol Instant could not be selected and verified
+
+The pending message was not sent. The launcher checks the picker again before sending.
+When only the slider announcement is missing, it waits up to three seconds for that
+announcement and rechecks the model, effort and position together. The first position
+alone can also mean Light.
+
+If this persists, check that **6.2 Instant** is available in the launcher, reload ChatGPT
+and retry once. Include the detail in parentheses (for example, "missing slider announcement")
+and the time of the failure in your report. A missing announcement alone does not establish
+that the interface language caused the error.
 
 ## Full harness or MCP verification fails
 
@@ -374,6 +385,17 @@ After updating, if ChatGPT still advertises a five-minute maximum for `codex_wri
 recreate the current mode's connector with the same Tunnel and permissions to load its updated
 tool schema. Existing connectors receive an explicit validation error for an excessive wait;
 the bridge does not silently shorten the requested duration.
+
+## Rate limit or Send unavailable
+
+If ChatGPT returns HTTP 429, the bridge reports `rate_limit_exceeded` even when the
+message appears in the conversation without a reply. Wait for the limit shown in ChatGPT
+to clear before trying again. Check any completed tool actions before resuming the task.
+
+If the launcher reports `chatgpt_send_unavailable`, it stopped before sending the message.
+An attachment can finish uploading while Send remains unavailable. Check the composer
+for a session or usage notice. Reconnecting to the same request replays the error without
+repeating the upload. After resolving the issue, start a new turn.
 
 ## `Reconnecting`, `stream disconnected`, or `ChatGPT failed`
 

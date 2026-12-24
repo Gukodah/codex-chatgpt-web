@@ -363,9 +363,20 @@ export async function throwIfChatGptRateLimitDialog(page: Page): Promise<void> {
   }
   // Dismissing the modal does not prove the account cooldown has cleared. Keep this failure
   // replayable in the adapter so native reconnects cannot start more browser submissions.
-  throw new ChatGptWebAdapterError(
+  throw chatGptRateLimitError();
+}
+
+function chatGptRateLimitError(): ChatGptWebAdapterError {
+  return new ChatGptWebAdapterError(
     "ChatGPT rate limit: too many requests. Try again in a few minutes.",
     { status: 429, errorType: "rate_limit_error", code: "rate_limit_exceeded", retryable: false },
+  );
+}
+
+function chatGptSendUnavailableError(reason: string): ChatGptWebAdapterError {
+  return new ChatGptWebAdapterError(
+    `ChatGPT did not enable Send (${reason}). The message was not sent. Check the composer and any limits shown in ChatGPT before retrying.`,
+    { status: 409, errorType: "invalid_request_error", code: "chatgpt_send_unavailable", retryable: false },
   );
 }
 
@@ -399,7 +410,7 @@ const chatGptTerminalErrorAlert = (scope: ChatGptTextScope): Locator => scope
   .getByText(/Something went wrong[\s\S]*help\.openai\.com/i)
   .last();
 
-// ChatGPT can reject an input with either HTTP 413 or a terminal error event inside HTTP 200 SSE.
+// ChatGPT can reject a submission at the HTTP layer or inside a successful SSE response.
 // Observe only browser-issued submissions from this owned page after Send is activated;
 // an old response, another tab, or a background endpoint cannot classify this turn.
 export class ChatGptSubmissionRejectionObserver {
@@ -424,14 +435,17 @@ export class ChatGptSubmissionRejectionObserver {
 
   private readonly onResponse = (response: Response): void => {
     if (!this.requests.delete(response.request())) return;
+    // The user bubble can appear even when ChatGPT rejects the POST without a dialog or SSE.
+    if (response.status() === 429) {
+      this.rejectSubmission(chatGptRateLimitError());
+      return;
+    }
     const contentType = response.headers()["content-type"];
     if (response.status() === 403 && response.headers()["cf-mitigated"]?.toLowerCase() === "challenge") {
-      const error = new ChatGptWebAdapterError(
+      this.rejectSubmission(new ChatGptWebAdapterError(
         "ChatGPT blocked this request with a browser security check. Open ChatGPT in the launcher, complete any check shown there, then retry.",
         { status: 403, errorType: "permission_error", code: "chatgpt_security_check", retryable: false },
-      );
-      this.checks.push(Promise.resolve(error));
-      this.onRejected?.(error);
+      ));
       return;
     }
     if (response.status() === 200 && contentType?.includes("text/event-stream")) {
@@ -441,6 +455,11 @@ export class ChatGptSubmissionRejectionObserver {
     if (response.status() !== 413 || !contentType?.includes("application/json")) return;
     this.observeRejection(response.json().then(body => body?.detail?.code === "message_length_exceeds_limit"));
   };
+
+  private rejectSubmission(error: ChatGptWebAdapterError): void {
+    this.checks.push(Promise.resolve(error));
+    this.onRejected?.(error);
+  }
 
   private readonly onRequestFinished = (request: Request): void => {
     const response = this.streams.get(request);
@@ -2351,7 +2370,12 @@ export class ChatGptBrowserWorker {
     return selectedMode;
   }
 
-  private async assertSelectedEffort(page: Page, mode: SelectedChatGptWebModelMode, verifyFamily = true): Promise<void> {
+  private async assertSelectedEffort(
+    page: Page,
+    mode: SelectedChatGptWebModelMode,
+    verifyFamily = true,
+    captureFailure?: (checkpoint: string) => Promise<void>,
+  ): Promise<void> {
     if (!mode.selection) return;
     const composer = await this.activeComposer(page);
     const controls = composer.locator("xpath=ancestor::form[1]")
@@ -2385,13 +2409,73 @@ export class ChatGptBrowserWorker {
         } else {
           await assertChatGptModelFamily(menu, mode.modelFamily, mode.effort, mode.uiEffortIndex, 1_000);
         }
+      } catch (error) {
+        // Record range and lock state while the menu still exists, before Escape.
+        await captureFailure?.("model-check-failed").catch(() => {});
+        throw error;
       } finally {
         await page.keyboard.press("Escape");
+      }
+      // Escape can resolve while the merged picker still owns focus and the
+      // button still reads "Select model". Never infer the model from that text.
+      if (selection.mergedInstant) {
+        const deadline = Date.now() + 1_000;
+        while (page.url() === selection.url && Date.now() < deadline
+          && await control.getAttribute("aria-expanded") === "true") {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
       }
       if (!await retained()) {
         throw chatGptModelControlUnavailableAdapterError("ChatGPT changed the model while checking its family before submission");
       }
     }
+  }
+
+  // Recovery ends before the single Enter activation. Never retry a submission
+  // whose delivery might already have started, or follow a draft to another URL.
+  private async verifyBeforeSend(
+    page: Page,
+    mode: SelectedChatGptWebModelMode,
+    capabilities: ChatGptWebCapabilities,
+    prompt: string,
+    prepared?: CompiledChatGptWebPrompt,
+    signal?: AbortSignal,
+    capture?: (checkpoint: string) => Promise<void>,
+  ): Promise<void> {
+    signal?.throwIfAborted();
+    try {
+      await this.assertSelectedEffort(page, mode, true, capture);
+      return;
+    } catch (error) {
+      if (!(error instanceof ChatGptWebAdapterError) || error.code !== "model_version_unavailable"
+        || mode.modelFamily !== "6.2" || mode.effort !== "low" || mode.uiEffortIndex !== 0
+        || mode.lockedInstant || !mode.selection || mode.selection.url !== page.url()) throw error;
+    }
+
+    signal?.throwIfAborted();
+    await settleChatGptUi();
+    signal?.throwIfAborted();
+    const originalUrl = mode.selection.url;
+    if (page.url() !== originalUrl) throw chatGptModelControlUnavailableAdapterError("Conversation changed before recovery");
+    const recovered = await this.selectModelAndEffort(page, mode.modelId, "low", capabilities, undefined, false, "6.2");
+    signal?.throwIfAborted();
+    if (recovered.selection?.url !== originalUrl || page.url() !== originalUrl) {
+      throw chatGptModelControlUnavailableAdapterError("Conversation changed during recovery");
+    }
+    await this.assertSelectedEffort(page, recovered, true, capture);
+    await this.assertPromptAttached(page, prompt, signal);
+    const composer = await this.activeComposer(page, 5_000, signal);
+    if (prepared && mode.localTools && !await this.connectorIsSelected(composer, signal)) {
+      throw new Error("ChatGPT lost the selected connector during model recovery. The message was not sent.");
+    }
+    for (const file of prepared ? chatGptPromptFilePayloads(prepared) : []) {
+      signal?.throwIfAborted();
+      if (!await chatGptAttachmentPreview(composer.locator("xpath=ancestor::form[1]"), file).isVisible()) {
+        throw new Error("ChatGPT lost an attachment during model recovery. The message was not sent.");
+      }
+    }
+    signal?.throwIfAborted();
+    await this.assertSelectedEffort(page, recovered, false);
   }
 
   private async activeComposer(
@@ -3633,13 +3717,14 @@ export class ChatGptBrowserWorker {
       if (await sendButton.isEnabled()) break;
       if (Date.now() >= sendEnableDeadline) {
         await captureDiagnostic?.("send-disabled");
-        throw new Error("ChatGPT send button remained disabled after the complete prompt was attached");
+        throw chatGptSendUnavailableError("button disabled after prompt preparation");
       }
       await settleChatGptUi();
     }
     await captureDiagnostic?.("send-ready");
     const initialToolBatchRevision = externalProgress?.snapshot().lastToolBatchRevision ?? 0;
     await submissionLifecycle?.onSendActivated?.();
+    abortSignal?.throwIfAborted();
     const sendAbort = new AbortController();
     const sendSignal = abortSignal
       ? AbortSignal.any([abortSignal, sendAbort.signal])
@@ -4105,18 +4190,27 @@ export class ChatGptBrowserWorker {
           { status: 502, errorType: "server_error", code: "chatgpt_attachment_unconfirmed", retryable: false },
         );
       }
-      uploads.throwIfFailed();
       const send = composerForm.locator(CHATGPT_SEND_BUTTON_SELECTOR);
       const deadline = Date.now() + 60_000;
-      while (Date.now() < deadline) {
+      for (;;) {
         abortSignal?.throwIfAborted();
-        if (await withBrowserTurnAbort(send.isEnabled().catch(() => false), abortSignal)) {
-          abortSignal?.throwIfAborted();
-          return;
+        uploads.throwIfFailed();
+        const enabled = await withBrowserTurnAbort(send.isEnabled({ timeout: 1_000 }).catch(() => false), abortSignal);
+        abortSignal?.throwIfAborted();
+        uploads.throwIfFailed();
+        if (enabled) return;
+        if (page.isClosed()) throw chatGptBrowserTabClosedError();
+        await throwIfChatGptSessionFailureAlert(page);
+        await throwIfChatGptRateLimitDialog(page);
+        if (Date.now() >= deadline) {
+          // An untyped failure here lets reconnects repeat the entire upload.
+          const count = await send.count().catch(() => undefined);
+          const reason = count === 0 ? "button missing" : count === 1 ? "button unavailable"
+            : count === undefined ? "button state unknown" : "multiple matching controls";
+          throw chatGptSendUnavailableError(`${files.length} upload(s) confirmed, ${reason}`);
         }
         await new Promise(resolveSleep => setTimeout(resolveSleep, 100));
       }
-      throw new Error("ChatGPT accepted the prompt attachments but did not make the message ready to send");
     } finally {
       previewWait.abort();
       const cleanup = stagingDirectory && rm(stagingDirectory, { recursive: true, force: true, maxRetries: 2 })
@@ -5310,7 +5404,11 @@ export class ChatGptBrowserWorker {
               turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
               undefined,
               { onSubmitted: recordStageUsage, onSendActivated: async () => {
-                await this.assertSelectedEffort(page, mode);
+                await this.verifyBeforeSend(
+                  page, mode, browserCapabilities, stage.text, undefined,
+                  turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
+                  checkpoint => diagnostics.capture(page, `multipart-${index + 1}-${checkpoint}`),
+                );
                 submissionRejection.begin(page);
                 streamDiagnostics.begin();
                 await submissionRejection.captureAlertBaseline();
@@ -5490,7 +5588,11 @@ export class ChatGptBrowserWorker {
             recordFinalUsage?.();
             return turn.onSubmitted?.();
           }, onSendActivated: async () => {
-            await this.assertSelectedEffort(page, mode);
+            await this.verifyBeforeSend(
+              page, mode, browserCapabilities, finalPrompt, prepared,
+              turn.abortSignal ? AbortSignal.any([stageSignal, turn.abortSignal]) : stageSignal,
+              checkpoint => diagnostics.capture(page, checkpoint),
+            );
             console.info(`[chatgpt-web] final_submission_prepared ${JSON.stringify({
               traceId: turn.traceId, modelFamily: mode.modelFamily, effort: mode.effort,
               parts: prepared.multipart?.parts.length ?? 1,

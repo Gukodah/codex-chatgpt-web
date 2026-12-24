@@ -1,6 +1,7 @@
 import { ChatGptBrowserWorker } from "../src/adapters/chatgpt-web/browser-worker";
+import { ChatGptWebAdapterError } from "../src/adapters/chatgpt-web/adapter-error";
 import { expect, test } from "bun:test";
-import { assertChatGptModelFamily } from "../src/adapters/chatgpt-web/model-selection";
+import { assertChatGptModelFamily, selectChatGptModelFamily } from "../src/adapters/chatgpt-web/model-selection";
 import type { ChatGptEffortActivation } from "../src/chatgpt-ui/model-picker";
 
 // December 18. Escape commits the explicit four-position selection. On Plus
@@ -52,6 +53,13 @@ function mergedPicker(normalized: boolean) {
   return { document, activation, verify: () => assertChatGptModelFamily(activation, "6.2", "low", 0) };
 }
 
+test("verified merged Instant needs no advanced model list or reactivation", async () => {
+  const { activation } = mergedPicker(true);
+  expect(await selectChatGptModelFamily(activation, "6.2", async () => {
+    throw new Error("unexpected reactivation");
+  }, "low")).toBe(activation);
+});
+
 test("merged picker verifies Sol Instant before and after normalization to Default", async () => {
   for (const normalized of [true, false]) {
     const { verify } = mergedPicker(normalized);
@@ -82,6 +90,72 @@ test("merged picker rejects conflicting evidence even when position zero is sele
   }
 });
 
+function threePositionPicker() {
+  const picker = mergedPicker(false);
+  const { document } = picker;
+  document.querySelector('[role=menuitemradio][aria-checked=true]')!.textContent = "6.2";
+  const label = document.querySelector("[data-model-selection-label]")!;
+  label.textContent = "6.2";
+  label.nextElementSibling!.textContent = "6.2 Instant";
+  document.querySelector("[role=slider]")!.setAttribute("aria-valuemax", "2");
+  const status = document.querySelector("#status")!;
+  status.textContent = "6.2 Instant, 1 of 3.";
+  return { ...picker, label, status };
+}
+
+test("a late three-position Instant announcement settles before reselection", async () => {
+  const { activation, status } = threePositionPicker();
+  status.textContent = "";
+  const timer = setTimeout(() => { status.textContent = "6.2 Instant, 1 of 3."; }, 1_200);
+  try {
+    expect(await assertChatGptModelFamily(activation, "6.2", "low", 0, 1_000)).toBe("merged");
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("late status cannot prove Instant against a changed header or leak its text", async () => {
+  const { activation, label, status, verify } = threePositionPicker();
+  status.textContent = "";
+  await expect(verify()).rejects.toThrow("missing slider announcement");
+  const timer = setTimeout(() => {
+    status.textContent = "6.2 Instant, 1 of 3.";
+    label.textContent = "private unexpected value";
+  }, 50);
+  try {
+    await expect(assertChatGptModelFamily(activation, "6.2", "low", 0, 100))
+      .rejects.toThrow(/\(Instant label\)\. Check the model picker and retry\.$/);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("a normalizing Default picker waits for its announcement before opening advanced rows", async () => {
+  const { activation, document } = mergedPicker(true);
+  const status = document.querySelector("#status")!;
+  status.textContent = "";
+  const timer = setTimeout(() => { status.textContent = "Instant, 1 of 5."; }, 80);
+  try {
+    expect(await selectChatGptModelFamily(activation, "6.2", async () => {
+      throw new Error("unnecessary reactivation");
+    }, "low")).toBe(activation);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("merged Instant rejects foreign owners, hidden effort text and stale status from an inactive panel", async () => {
+  for (const change of [
+    (doc: Document) => doc.getElementById("control")!.setAttribute("aria-controls", "other"),
+    (doc: Document) => doc.querySelector("[data-model-selection-label]")!.nextElementSibling!.setAttribute("hidden", ""),
+    (doc: Document) => doc.querySelector("[inert]")!.appendChild(doc.querySelector("#status")!),
+  ]) {
+    const { document, verify } = mergedPicker(false);
+    change(document);
+    await expect(verify()).rejects.toMatchObject({ code: "model_version_unavailable" });
+  }
+});
+
 test("pre-send check reopens the menu when the closed button shortens to Instant", async () => {
   const { activation, document } = mergedPicker(true);
   let open = false;
@@ -98,7 +172,11 @@ test("pre-send check reopens the menu when the closed button shortens to Instant
   const worker = Object.assign(Object.create(ChatGptBrowserWorker.prototype), { activeComposer: async () => composer });
   const page = {
     url: () => "https://chatgpt.com/",
-    keyboard: { press: async (key: string) => { expect(key).toBe("Escape"); open = false; } },
+    keyboard: { press: async (key: string) => {
+      expect(key).toBe("Escape");
+      if (opens === 1) setTimeout(() => { open = false; }, 80);
+      else open = false;
+    } },
     locator: (selector: string) => selector === '[id="menu"]'
       ? { ...activation.menu, isVisible: async () => open }
       : { filter() { return this; }, locator: () => activation.slider },
@@ -117,17 +195,111 @@ test("pre-send check reopens the menu when the closed button shortens to Instant
   await expect(worker.assertSelectedEffort(page, mode)).rejects.toThrow("could not be selected and verified");
   expect(opens).toBe(2);
   expect(open).toBeFalse();
+
+  // The draft is already attached. Only the fresh picker may repair stale evidence.
+  let repairs = 0;
+  let checks = 0;
+  worker.selectModelAndEffort = async () => {
+    repairs++;
+    expect(open).toBeFalse();
+    document.querySelector("[data-model-selection-label]")!.textContent = "6.2 Sol";
+    return mode;
+  };
+  worker.assertPromptAttached = async (_page: unknown, prompt: string) => {
+    expect(prompt).toBe("original");
+    checks++;
+  };
+  const check = () => worker.verifyBeforeSend(page, mode, {}, "original");
+  await check();
+  expect(repairs).toBe(1);
+  expect(checks).toBe(1);
+  expect(opens).toBe(4);
+  expect(open).toBeFalse();
+  await check();
+  expect(repairs).toBe(1);
+
+  document.querySelector("#status")!.textContent = "Light, 1 of 5.";
+  await expect(check()).rejects.toMatchObject({ code: "model_version_unavailable" });
+  expect(repairs).toBe(2);
+  expect(open).toBeFalse();
+  page.url = () => "https://chatgpt.com/c/other";
+  await expect(check()).rejects.toThrow();
+  expect(repairs).toBe(2);
+}, 20_000);
+
+test("a normalized picker after row activation can still prove Instant", async () => {
+  const { activation } = mergedPicker(true);
+  const row = { count: async () => 1, getAttribute: async () => null, waitFor: async () => {}, click: async () => {} };
+  const initial = { menu: {
+    evaluate: async () => false,
+    locator: () => ({ count: async () => 1, getAttribute: async () => "advanced" }),
+    getByRole: () => row,
+  } } as unknown as ChatGptEffortActivation;
+  expect(await selectChatGptModelFamily(initial, "6.2", async () => activation, "low")).toBe(activation);
+});
+
+test("pre-send recovery stops on cancellation, a lost connector or an edited draft", async () => {
+  const page = { url: () => "https://chatgpt.com/c/test" };
+  const mode = {
+    modelFamily: "6.2", effort: "low", uiEffortIndex: 0, localTools: true,
+    selection: { url: page.url(), label: "6.2 Instant" },
+  };
+  let repairs = 0;
+  let edited = false;
+  const worker = Object.assign(Object.create(ChatGptBrowserWorker.prototype), {
+    assertSelectedEffort: async (_page: unknown, candidate: unknown) => {
+      if (candidate === mode) throw new ChatGptWebAdapterError("stale", {
+        status: 400, code: "model_version_unavailable", errorType: "invalid_request_error", retryable: false,
+      });
+    },
+    selectModelAndEffort: async () => { repairs++; return { ...mode }; },
+    assertPromptAttached: async () => { if (edited) throw new Error("edited draft"); },
+    activeComposer: async () => ({}),
+    connectorIsSelected: async () => false,
+  });
+  const check = (signal?: AbortSignal) =>
+    worker.verifyBeforeSend(page, mode, {}, "original", { images: [] }, signal);
+  await expect(check(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  expect(repairs).toBe(0);
+  await expect(check()).rejects.toThrow("lost the selected connector");
+  edited = true;
+  await expect(check()).rejects.toThrow("edited draft");
+  expect(repairs).toBe(2);
+});
+
+test("three-position Instant recovers once before Enter and never resends after an ambiguous result", async () => {
+  const { activation, status } = threePositionPicker();
+  status.textContent = "";
+  const url = "https://chatgpt.com/c/test";
+  const mode = { modelFamily: "6.2", effort: "low", uiEffortIndex: 0, selection: { url, label: "6.2 Instant" } };
+  const hidden = { filter() { return this; }, last() { return this; }, isVisible: async () => false };
+  const page = { url: () => url, isClosed: () => false, locator: () => hidden };
+  let presses = 0;
+  let repairs = 0;
+  const send = {
+    waitFor: async () => {}, isEnabled: async () => true,
+    press: async () => { presses++; },
+  };
+  const worker = Object.assign(Object.create(ChatGptBrowserWorker.prototype), {
+    activeComposer: async () => ({ locator: () => ({ locator: () => send }) }),
+    assertSelectedEffort: async () => assertChatGptModelFamily(activation, "6.2", "low", 0),
+    selectModelAndEffort: async () => {
+      repairs++;
+      status.textContent = "6.2 Instant, 1 of 3.";
+      return mode;
+    },
+    assertPromptAttached: async () => {},
+    waitForSubmissionAcceptedWithRecovery: async () => { throw new Error("unknown delivery"); },
+  });
+  await expect(worker.sendAttachedPrompt(page, {}, undefined, undefined, undefined, {
+    onSendActivated: () => worker.verifyBeforeSend(page, mode, {}, "draft"),
+  })).rejects.toThrow("unknown delivery");
+  expect(repairs).toBe(1);
+  expect(presses).toBe(1);
 });
 
 test("bare 6.2 requires matching Instant header, identifier and announcement", async () => {
-  const { document, verify } = mergedPicker(false);
-  document.querySelector('[role=menuitemradio][aria-checked=true]')!.textContent = "6.2";
-  const label = document.querySelector("[data-model-selection-label]")!;
-  label.textContent = "6.2";
-  label.nextElementSibling!.textContent = "6.2 Instant";
-  document.querySelector("[role=slider]")!.setAttribute("aria-valuemax", "2");
-  const status = document.querySelector("#status")!;
-  status.textContent = "6.2 Instant, 1 of 3.";
+  const { label, status, verify } = threePositionPicker();
   expect(await verify()).toBe("merged");
   label.setAttribute("data-model-selection-label", "gpt-6.2-sol-wm");
   await expect(verify()).rejects.toThrow("could not be selected");
