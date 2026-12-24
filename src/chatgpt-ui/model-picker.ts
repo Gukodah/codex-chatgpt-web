@@ -168,57 +168,78 @@ export function parseChatGptModelAnnouncement(text: string): {
 /**
  * The merged picker can normalize explicit Sol to Default after Escape.
  * Read one revision of the owned menu. Default by itself identifies no model.
- * null means an older picker, false means the merged picker lacks proof.
+ * null means an older picker. Failure reasons are fixed strings, never page text.
  */
-export async function mergedSolInstantEvidence(menu: Locator): Promise<boolean | null> {
-  return menu.evaluate(root => {
+export async function readMergedSolInstantState(menu: Locator, statusDeadline = 0) {
+  const read = () => menu.evaluate(root => {
     const groups = root.querySelectorAll('[data-merged-picker="true"]');
     if (!groups.length) return null;
     const group = groups[0]!;
-    if (groups.length !== 1 || group.getAttribute("data-model-picker-view") !== "simple") return false;
+    if (groups.length !== 1 || group.getAttribute("data-model-picker-view") !== "simple") return "picker view";
     const owner = root.ownerDocument.getElementById(root.getAttribute("aria-labelledby") ?? "");
-    if (!owner?.matches('button[data-composer-navigation-target="reasoning"][aria-expanded="true"][data-selected-reasoning-effort="none"]')) return false;
+    if (!owner?.matches('button[data-composer-navigation-target="reasoning"][aria-expanded="true"][data-selected-reasoning-effort="none"]')
+      || (owner.hasAttribute("aria-controls") && owner.getAttribute("aria-controls") !== root.id)) return "picker control";
 
     const rows = group.querySelectorAll('[role="menuitemradio"][aria-checked="true"], [role="menuitemradio"][data-model-selected="true"]');
     if (rows.length !== 1 || rows[0]!.getAttribute("aria-checked") !== "true"
-      || rows[0]!.matches('[aria-disabled="true"], [data-disabled]')) return false;
+      || rows[0]!.matches('[aria-disabled="true"], [data-disabled]')) return "selected model row";
     const row = rows[0]!.textContent?.trim();
     const normalized = row === "Default";
     const bare = row === "6.2";
     const instant = bare ? "6.2 Instant" : "Instant";
-    if (!normalized && !bare && row !== "GPT-6.2 Sol") return false;
+    if (!normalized && !bare && row !== "GPT-6.2 Sol") return "model name";
 
+    const rendered = (node: Element) => {
+      if (node.closest('[role="menu"]') !== root) return false;
+      for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+        if (parent.matches('[hidden], [inert], [aria-hidden="true"], [data-active="false"]')) return false;
+        const style = getComputedStyle(parent);
+        if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      }
+      return true;
+    };
     const active = (selector: string) => {
-      const matches = [...group.querySelectorAll(selector)].filter(node => {
-        if (node.closest('[role="menu"]') !== root) return false;
-        for (let parent: Element | null = node; parent; parent = parent.parentElement) {
-          if (parent.matches('[hidden], [inert], [aria-hidden="true"], [data-active="false"]')) return false;
-          const style = getComputedStyle(parent);
-          if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
-        }
-        return true;
-      });
+      const matches = [...group.querySelectorAll(selector)].filter(rendered);
       return matches.length === 1 ? matches[0] : undefined;
     };
     const header = active('[data-model-picker-view-toggle="true"]');
     const label = active('[data-model-picker-view-toggle="true"] [data-model-selection-label]');
-    if (!label || !header?.contains(label)) return false;
+    if (!label || !header?.contains(label)) return "model header";
     if (label.getAttribute("data-model-selection-label") !== (normalized ? "gpt-6-2" : "gpt-6-2-instant")
       || label.textContent?.trim() !== (bare ? "6.2" : "6.2 Sol")
-      || label.nextElementSibling?.textContent?.trim() !== instant) return false;
+      || label.nextElementSibling?.textContent?.trim() !== instant
+      || !rendered(label.nextElementSibling)) return "Instant label";
 
     const item = active('[role="menuitem"][data-reasoning-slider]');
     const sliders = item?.querySelectorAll('[role="slider"]');
-    if (!item || sliders?.length !== 1 || item.closest('[aria-disabled="true"], [data-locked="true"]')) return false;
+    if (!item || sliders?.length !== 1 || item.closest('[aria-disabled="true"], [data-locked="true"]')) return "effort control";
     const slider = sliders[0]!;
     const max = slider.getAttribute("aria-valuemax");
     if (slider.getAttribute("aria-valuemin") !== "0" || slider.getAttribute("aria-valuenow") !== "0"
-      || !max || !/^[1-5]$/.test(max)) return false;
+      || !max || !/^[1-5]$/.test(max)) return "Instant position";
     const statuses = (item.getAttribute("aria-describedby") ?? "").split(/\s+/)
       .map(id => root.ownerDocument.getElementById(id))
       .filter(node => node?.getAttribute("role") === "status" && group.contains(node));
-    return statuses.length === 1 && statuses[0]!.textContent?.trim() === `${instant}, 1 of ${Number(max) + 1}.`;
+    if (!statuses.length) return "missing slider announcement";
+    if (statuses.length !== 1 || statuses[0]!.closest('[role="menu"]') !== root
+      || statuses[0]!.closest('[inert], [data-active="false"]')) return "active slider announcement";
+    const status = statuses[0]!.textContent?.trim();
+    if (!status) return "missing slider announcement";
+    return status === `${instant}, 1 of ${Number(max) + 1}.` ? "verified" : "Instant announcement";
   });
+  // A live region can populate after the rest of the picker. Re-read the entire
+  // selection so a change of model, owner or range invalidates the earlier snapshot.
+  let evidence = await read();
+  while (evidence === "missing slider announcement" && Date.now() < statusDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    evidence = await read();
+  }
+  return evidence;
+}
+
+export async function mergedSolInstantEvidence(menu: Locator, statusDeadline = 0): Promise<boolean | null> {
+  const state = await readMergedSolInstantState(menu, statusDeadline);
+  return state === null ? null : state === "verified";
 }
 
 /** Read model evidence only from the slider's own active picker. */
